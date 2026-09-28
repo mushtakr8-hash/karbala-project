@@ -1,0 +1,68 @@
+@import "tailwindcss";
+
+@theme {
+  /* الألوان الأساسية - الأخضر الإسلامي */
+  --color-primary-50: #f0f9f4;
+  --color-primary-100: #dcf0e3;
+  --color-primary-200: #bbe1ca;
+  --color-primary-300: #8ccba8;
+  --color-primary-400: #57ae80;
+  --color-primary-500: #339263;
+  --color-primary-600: #23754e;
+  --color-primary-700: #1c5d40;
+  --color-primary-800: #184a35;
+  --color-primary-900: #143d2c;
+  --color-primary-950: #0a2218;
+
+  /* الذهبي */
+  --color-gold-50: #fdf9e9;
+  --color-gold-100: #faefc7;
+  --color-gold-200: #f5dd8f;
+  --color-gold-300: #efc757;
+  --color-gold-400: #eab530;
+  --color-gold-500: #d4af37;
+  --color-gold-600: #b08d21;
+  --color-gold-700: #8c6a1c;
+  --color-gold-800: #74541e;
+  --color-gold-900: #63471f;
+
+  /* الأحمر للتنبيهات */
+  --color-danger-500: #dc2626;
+  --color-danger-600: #b91c1c;
+  --color-danger-700: #991b1b;
+
+  /* الخط العربي */
+  --font-arabic: 'Cairo', 'Tajawal', system-ui, sans-serif;
+}
+
+/* إعدادات عامة */
+html {
+  direction: rtl;
+  font-family: var(--font-arabic);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: #f9fafb;
+  color: #111827;
+}
+
+/* Scrollbar مخصص */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #888;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #555;
+}
