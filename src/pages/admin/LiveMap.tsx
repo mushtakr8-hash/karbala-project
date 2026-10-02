@@ -4,6 +4,11 @@ import AdminLayout from "../../components/admin/AdminLayout";
 import { subscribeToUsers, subscribeToCases } from "../../services/firestore";
 import type { User, Case } from "../../types";
 import {
+  STATIONS,
+  ROUTE_COORDINATES,
+  calculateAllPillars,
+} from "../../data/karbalaRouteData";
+import {
   MapContainer,
   TileLayer,
   Marker,
@@ -17,8 +22,6 @@ import "leaflet/dist/leaflet.css";
 import {
   Map as MapIcon,
   Users,
-  ClipboardList,
-  User as UserIcon,
   MapPin,
   AlertCircle,
   CheckCircle2,
@@ -27,125 +30,43 @@ import {
   RefreshCw,
   ZoomIn,
   ZoomOut,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 
 // ═══════════════════════════════════════════
-// النقاط المعروفة (المفارز)
+// 🎨 ألوان
 // ═══════════════════════════════════════════
 
-const STATIONS = [
-  {
-    id: "m1",
-    name: "مفرزة ١",
-    pillar: 1218,
-    lat: 32.925691,
-    lng: 44.364510,
-    color: "#3B82F6", // أزرق
-    bgColor: "rgba(59, 130, 246, 0.15)",
-    type: "branch" as const,
-  },
-  {
-    id: "central",
-    name: "وحدة السيطرة المركزية",
-    pillar: 1129,
-    lat: 32.896195,
-    lng: 44.355938,
-    color: "#C9A227", // ذهبي
-    bgColor: "rgba(201, 162, 39, 0.15)",
-    type: "central" as const,
-  },
-  {
-    id: "m2",
-    name: "مفرزة ٢",
-    pillar: 1081,
-    lat: 32.882392,
-    lng: 44.351356,
-    color: "#F59E0B", // برتقالي
-    bgColor: "rgba(245, 158, 11, 0.15)",
-    type: "branch" as const,
-  },
-  {
-    id: "m3",
-    name: "مفرزة ٣",
-    pillar: 1076,
-    lat: 32.880282,
-    lng: 44.350733,
-    color: "#8B5CF6", // بنفسجي
-    bgColor: "rgba(139, 92, 246, 0.15)",
-    type: "branch" as const,
-  },
-];
+const ROUTE_COLOR = "#00BFFF";
+const ROUTE_SHADOW = "rgba(0, 191, 255, 0.3)";
 
 // ═══════════════════════════════════════════
-// حساب كل الأعمدة (Linear Interpolation)
-// ═══════════════════════════════════════════
-
-interface Pillar {
-  number: number;
-  lat: number;
-  lng: number;
-}
-
-function calculateAllPillars(): Pillar[] {
-  const pillars: Pillar[] = [];
-
-  // نجمع القطاعات
-  const segments = [
-    { from: STATIONS[0], to: STATIONS[1] }, // مفرزة ١ → المركزية
-    { from: STATIONS[1], to: STATIONS[2] }, // المركزية → مفرزة ٢
-    { from: STATIONS[2], to: STATIONS[3] }, // مفرزة ٢ → مفرزة ٣
-  ];
-
-  for (const seg of segments) {
-    const startPillar = seg.from.pillar;
-    const endPillar = seg.to.pillar;
-    const count = startPillar - endPillar; // عدد الأعمدة
-
-    for (let i = 0; i <= count; i++) {
-      const t = i / count;
-      const lat = seg.from.lat + (seg.to.lat - seg.from.lat) * t;
-      const lng = seg.from.lng + (seg.to.lng - seg.from.lng) * t;
-      const num = startPillar - i;
-
-      // تجنب التكرار (النقطة النهائية للقطاع = بداية القطاع التالي)
-      if (!pillars.some((p) => p.number === num)) {
-        pillars.push({ number: num, lat, lng });
-      }
-    }
-  }
-
-  return pillars.sort((a, b) => b.number - a.number);
-}
-
-// ═══════════════════════════════════════════
-// أيقونة العنصر حسب دوره
+// أيقونة العنصر
 // ═══════════════════════════════════════════
 
 function getAgentIcon(user: User, isOnline: boolean): L.DivIcon {
-  let color = "#10B981"; // أخضر (عنصر جوال)
-  let border = "#059669";
+  let color = "#F59E0B";
+  let border = "#B45309";
 
   if (user.code === "admin") {
     color = "#C9A227";
     border = "#8B6914";
   }
 
-  // إذا كان العنصر في مفرزة (يمكن إضافة منطق لاحقاً)
-  // حالياً: كل العناصر خضراء، ما عدا الإدارة
-
   return L.divIcon({
     className: "custom-agent-marker",
     html: `
       <div style="
-        width: 30px;
-        height: 30px;
+        width: 32px;
+        height: 32px;
         background: ${color};
         border: 3px solid ${border};
         border-radius: 50%;
         display: flex;
         align-items: center;
         justify-content: center;
-        box-shadow: 0 2px 8px rgba(0,0,0,0.3), 0 0 ${isOnline ? "15px" : "0"} ${color}80;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.4), 0 0 ${isOnline ? "15px" : "0"} ${color}80;
         position: relative;
       ">
         <div style="
@@ -170,9 +91,9 @@ function getAgentIcon(user: User, isOnline: boolean): L.DivIcon {
         }
       </div>
     `,
-    iconSize: [30, 30],
-    iconAnchor: [15, 15],
-    popupAnchor: [0, -15],
+    iconSize: [32, 32],
+    iconAnchor: [16, 16],
+    popupAnchor: [0, -16],
   });
 }
 
@@ -187,8 +108,8 @@ function getStationIcon(station: (typeof STATIONS)[0]): L.DivIcon {
     className: "custom-station-marker",
     html: `
       <div style="
-        width: ${isCentral ? "50px" : "42px"};
-        height: ${isCentral ? "50px" : "42px"};
+        width: ${isCentral ? "54px" : "44px"};
+        height: ${isCentral ? "54px" : "44px"};
         background: ${station.color};
         border: 3px solid white;
         border-radius: 50%;
@@ -197,28 +118,28 @@ function getStationIcon(station: (typeof STATIONS)[0]): L.DivIcon {
         justify-content: center;
         color: white;
         font-weight: 800;
-        font-size: ${isCentral ? "11px" : "10px"};
+        font-size: ${isCentral ? "12px" : "11px"};
         font-family: 'IBM Plex Sans Arabic', sans-serif;
-        box-shadow: 0 4px 15px ${station.color}80;
+        box-shadow: 0 4px 15px ${station.color}80, 0 0 0 2px ${station.color}40;
         text-align: center;
         line-height: 1.1;
       ">
         <div>
           ${isCentral ? "🏛️" : "🟢"}
-          <div style="font-size: 8px; margin-top: 1px;">
+          <div style="font-size: 9px; margin-top: 2px; font-weight: 900;">
             ${station.pillar}
           </div>
         </div>
       </div>
     `,
-    iconSize: [isCentral ? 50 : 42, isCentral ? 50 : 42],
-    iconAnchor: [isCentral ? 25 : 21, isCentral ? 25 : 21],
-    popupAnchor: [0, isCentral ? -25 : -21],
+    iconSize: [isCentral ? 54 : 44, isCentral ? 54 : 44],
+    iconAnchor: [isCentral ? 27 : 22, isCentral ? 27 : 22],
+    popupAnchor: [0, isCentral ? -27 : -22],
   });
 }
 
 // ═══════════════════════════════════════════
-// المكوّن الرئيسي
+// الألوان العامة
 // ═══════════════════════════════════════════
 
 const C = {
@@ -241,6 +162,10 @@ const C = {
 
 type FilterType = "all" | "agents" | "cases";
 
+// ═══════════════════════════════════════════
+// المكوّن الرئيسي
+// ═══════════════════════════════════════════
+
 export default function LiveMap() {
   const navigate = useNavigate();
 
@@ -249,8 +174,8 @@ export default function LiveMap() {
   const [filter, setFilter] = useState<FilterType>("all");
   const [showPillars, setShowPillars] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // ⚡ حساب الأعمدة (ثابت — مرة واحدة)
   const allPillars = useMemo(() => calculateAllPillars(), []);
 
   useEffect(() => {
@@ -263,19 +188,16 @@ export default function LiveMap() {
     };
   }, []);
 
-  // ⚡ العناصر الميدانية (بدون الإدارة)
   const agents = useMemo(() => {
     return users.filter((u) => u.role === "agent");
   }, [users]);
 
-  // ⚡ العناصر التي لها موقع
   const agentsWithLocation = useMemo(() => {
     return agents.filter(
       (u) => u.lastLocation?.lat && u.lastLocation?.lng
     );
   }, [agents]);
 
-  // ⚡ الحالات النشطة
   const activeCases = useMemo(() => {
     return cases.filter(
       (c) =>
@@ -285,18 +207,15 @@ export default function LiveMap() {
     );
   }, [cases]);
 
-  // ⚡ المركز الافتراضي: المركزية
   const mapCenter: [number, number] = [
     STATIONS[1].lat,
     STATIONS[1].lng,
   ];
 
-  // ⚡ إحداثيات المسار
-  const pathCoordinates: [number, number][] = useMemo(() => {
-    return allPillars.map((p) => [p.lat, p.lng]);
-  }, [allPillars]);
+  const routePositions: [number, number][] = useMemo(() => {
+    return ROUTE_COORDINATES.map((p) => [p.lat, p.lng]);
+  }, []);
 
-  // ⚡ إحصائيات
   const stats = useMemo(() => {
     return {
       totalAgents: agents.length,
@@ -307,197 +226,224 @@ export default function LiveMap() {
     };
   }, [agents, activeCases]);
 
+  // ⚡ عرض العناصر/الحالات حسب الفلتر
+  const showAgents = filter === "all" || filter === "agents";
+  const showCases = filter === "all" || filter === "cases";
+
   return (
     <AdminLayout>
       {/* العنوان */}
-      <div style={{ marginBottom: "1rem" }}>
-        <h1
-          style={{
-            fontSize: "clamp(1.2rem, 2vw, 1.8rem)",
-            fontWeight: "800",
-            color: C.textPrimary,
-            margin: 0,
-            marginBottom: "0.35rem",
-            display: "flex",
-            alignItems: "center",
-            gap: "0.6rem",
-          }}
-        >
-          <MapIcon size={28} style={{ color: C.gold }} />
-          الخريطة الحية
-        </h1>
-        <p
-          style={{
-            fontSize: "0.8rem",
-            color: C.textMuted,
-            margin: 0,
-            fontWeight: "600",
-          }}
-        >
-          تتبع مباشر للعناصر والحالات على طريق بغداد - كربلاء
-        </p>
-      </div>
+      {!isFullscreen && (
+        <div style={{ marginBottom: "1rem" }}>
+          <h1
+            style={{
+              fontSize: "clamp(1.2rem, 2vw, 1.8rem)",
+              fontWeight: "800",
+              color: C.textPrimary,
+              margin: 0,
+              marginBottom: "0.35rem",
+              display: "flex",
+              alignItems: "center",
+              gap: "0.6rem",
+            }}
+          >
+            <MapIcon size={28} style={{ color: C.gold }} />
+            الخريطة الحية
+          </h1>
+          <p
+            style={{
+              fontSize: "0.8rem",
+              color: C.textMuted,
+              margin: 0,
+              fontWeight: "600",
+            }}
+          >
+            تتبع مباشر للعناصر والحالات على طريق بغداد - كربلاء
+          </p>
+        </div>
+      )}
 
-      {/* إحصائيات سريعة */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
-          gap: "0.6rem",
-          marginBottom: "1rem",
-        }}
-      >
-        <MiniStat
-          icon={<Users size={16} />}
-          label="إجمالي العناصر"
-          value={stats.totalAgents}
-          color={C.gold}
-        />
-        <MiniStat
-          icon={<Navigation size={16} />}
-          label="متصل"
-          value={stats.onlineAgents}
-          color={C.success}
-        />
-        <MiniStat
-          icon={<AlertCircle size={16} />}
-          label="حالات فقدان"
-          value={stats.lostCases}
-          color={C.danger}
-        />
-        <MiniStat
-          icon={<CheckCircle2 size={16} />}
-          label="حالات عثور"
-          value={stats.foundCases}
-          color={C.success}
-        />
-      </div>
+      {/* إحصائيات */}
+      {!isFullscreen && (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+            gap: "0.6rem",
+            marginBottom: "1rem",
+          }}
+        >
+          <MiniStat
+            icon={<Users size={16} />}
+            label="إجمالي العناصر"
+            value={stats.totalAgents}
+            color={C.gold}
+          />
+          <MiniStat
+            icon={<Navigation size={16} />}
+            label="متصل"
+            value={stats.onlineAgents}
+            color={C.success}
+          />
+          <MiniStat
+            icon={<AlertCircle size={16} />}
+            label="حالات فقدان"
+            value={stats.lostCases}
+            color={C.danger}
+          />
+          <MiniStat
+            icon={<CheckCircle2 size={16} />}
+            label="حالات عثور"
+            value={stats.foundCases}
+            color={C.success}
+          />
+        </div>
+      )}
 
       {/* الفلاتر */}
-      <div
-        style={{
-          display: "flex",
-          gap: "0.4rem",
-          flexWrap: "wrap",
-          marginBottom: "1rem",
-          alignItems: "center",
-        }}
-      >
-        <FilterButton
-          active={filter === "all"}
-          onClick={() => setFilter("all")}
-          label="الكل"
-          color={C.gold}
-        />
-        <FilterButton
-          active={filter === "agents"}
-          onClick={() => setFilter("agents")}
-          label={`العناصر (${agentsWithLocation.length})`}
-          color={C.success}
-        />
-        <FilterButton
-          active={filter === "cases"}
-          onClick={() => setFilter("cases")}
-          label={`الحالات (${activeCases.length})`}
-          color={C.danger}
-        />
-
-        {/* زر إظهار الأعمدة */}
-        <button
-          onClick={() => setShowPillars(!showPillars)}
+      {!isFullscreen && (
+        <div
           style={{
             display: "flex",
-            alignItems: "center",
             gap: "0.4rem",
-            padding: "0.45rem 0.75rem",
-            borderRadius: "8px",
-            fontWeight: "700",
-            fontSize: "0.72rem",
-            cursor: "pointer",
-            border: showPillars
-              ? `2px solid ${C.info}`
-              : `2px solid ${C.border}`,
-            backgroundColor: showPillars
-              ? "rgba(59, 130, 246, 0.15)"
-              : "transparent",
-            color: showPillars ? C.info : C.textSecondary,
-            fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+            flexWrap: "wrap",
+            marginBottom: "1rem",
+            alignItems: "center",
           }}
         >
-          <Layers size={14} />
-          {showPillars ? "إخفاء" : "إظهار"} الأعمدة ({allPillars.length})
-        </button>
+          <FilterButton
+            active={filter === "all"}
+            onClick={() => setFilter(filter === "all" ? "none" as FilterType : "all")}
+            label="الكل"
+            color={C.gold}
+          />
+          <FilterButton
+            active={filter === "agents"}
+            onClick={() => setFilter(filter === "agents" ? "none" as FilterType : "agents")}
+            label={`العناصر (${agentsWithLocation.length})`}
+            color="#F59E0B"
+          />
+          <FilterButton
+            active={filter === "cases"}
+            onClick={() => setFilter(filter === "cases" ? "none" as FilterType : "cases")}
+            label={`الحالات (${activeCases.length})`}
+            color={C.danger}
+          />
 
-        {/* زر تحديث */}
-        <button
-          onClick={() => setRefreshKey((k) => k + 1)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "0.4rem",
-            padding: "0.45rem 0.75rem",
-            borderRadius: "8px",
-            fontWeight: "700",
-            fontSize: "0.72rem",
-            cursor: "pointer",
-            border: `2px solid ${C.border}`,
-            backgroundColor: "transparent",
-            color: C.textSecondary,
-            fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-          }}
-        >
-          <RefreshCw size={14} />
-          تحديث
-        </button>
-      </div>
+          <button
+            onClick={() => setShowPillars(!showPillars)}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.4rem",
+              padding: "0.45rem 0.75rem",
+              borderRadius: "8px",
+              fontWeight: "700",
+              fontSize: "0.72rem",
+              cursor: "pointer",
+              border: showPillars
+                ? `2px solid ${C.info}`
+                : `2px solid ${C.border}`,
+              backgroundColor: showPillars
+                ? "rgba(59, 130, 246, 0.15)"
+                : "transparent",
+              color: showPillars ? C.info : C.textSecondary,
+              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+            }}
+          >
+            <Layers size={14} />
+            {showPillars ? "إخفاء" : "إظهار"} الأعمدة ({allPillars.length})
+          </button>
+
+          <button
+            onClick={() => setRefreshKey((k) => k + 1)}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.4rem",
+              padding: "0.45rem 0.75rem",
+              borderRadius: "8px",
+              fontWeight: "700",
+              fontSize: "0.72rem",
+              cursor: "pointer",
+              border: `2px solid ${C.border}`,
+              backgroundColor: "transparent",
+              color: C.textSecondary,
+              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+            }}
+          >
+            <RefreshCw size={14} />
+            تحديث
+          </button>
+        </div>
+      )}
 
       {/* الخريطة */}
       <div
         style={{
           backgroundColor: C.bgCard,
-          border: `2px solid ${C.border}`,
-          borderRadius: "12px",
+          border: isFullscreen ? "none" : `2px solid ${C.border}`,
+          borderRadius: isFullscreen ? "0" : "12px",
           overflow: "hidden",
-          height: "600px",
-          position: "relative",
+          height: isFullscreen ? "100vh" : "600px",
+          position: isFullscreen ? "fixed" : "relative",
+          top: isFullscreen ? 0 : "auto",
+          left: isFullscreen ? 0 : "auto",
+          right: isFullscreen ? 0 : "auto",
+          bottom: isFullscreen ? 0 : "auto",
+          zIndex: isFullscreen ? 9999 : "auto",
         }}
       >
         <MapContainer
           key={refreshKey}
           center={mapCenter}
-          zoom={12}
+          zoom={14}
+          maxZoom={19}
           style={{ height: "100%", width: "100%" }}
           scrollWheelZoom={true}
         >
-          {/* خلفية الخريطة */}
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            maxZoom={19}
           />
 
-          {/* خط المسار بين المفارز */}
+          {/* 🛣️ المسار - ظل */}
           <Polyline
-            positions={STATIONS.map((s) => [s.lat, s.lng])}
+            positions={routePositions}
             pathOptions={{
-              color: "#C9A227",
-              weight: 3,
-              opacity: 0.6,
-              dashArray: "10, 10",
+              color: ROUTE_SHADOW,
+              weight: 12,
+              opacity: 0.5,
+              lineCap: "round",
+              lineJoin: "round",
             }}
           />
 
-          {/* نقاط الأعمدة (صغيرة) */}
+          {/* 🛣️ المسار - أساسي */}
+          <Polyline
+            positions={routePositions}
+            pathOptions={{
+              color: ROUTE_COLOR,
+              weight: 6,
+              opacity: 0.95,
+              lineCap: "round",
+              lineJoin: "round",
+            }}
+          />
+
+          {/* 🔵 نقاط الأعمدة - أوضح وأكبر */}
           {showPillars &&
             allPillars.map((p) => (
               <CircleMarker
                 key={p.number}
                 center={[p.lat, p.lng]}
-                radius={3}
+                radius={5}
                 pathOptions={{
-                  color: "#94A3B8",
-                  fillColor: "#CBD5E1",
-                  fillOpacity: 0.6,
-                  weight: 1,
+                  color: "#1E3A8A",
+                  fillColor: "#60A5FA",
+                  fillOpacity: 1,
+                  weight: 2,
                 }}
               >
                 <Tooltip direction="top" offset={[0, -5]}>
@@ -506,7 +452,7 @@ export default function LiveMap() {
               </CircleMarker>
             ))}
 
-          {/* المفارز (نقاط كبيرة) */}
+          {/* 🏛️ المفارز */}
           {STATIONS.map((station) => (
             <Marker
               key={station.id}
@@ -561,8 +507,8 @@ export default function LiveMap() {
             </Marker>
           ))}
 
-          {/* العناصر */}
-          {(filter === "all" || filter === "agents") &&
+          {/* 👤 العناصر */}
+          {showAgents &&
             agentsWithLocation.map((agent) => {
               const isOnline = agent.status === "online";
               return (
@@ -605,10 +551,6 @@ export default function LiveMap() {
                           <span dir="ltr">{agent.employeeId || "—"}</span>
                         </div>
                         <div style={{ marginBottom: "4px" }}>
-                          <strong>رمز الدخول:</strong>{" "}
-                          <span dir="ltr">{agent.code}</span>
-                        </div>
-                        <div style={{ marginBottom: "4px" }}>
                           <strong>الهاتف:</strong>{" "}
                           <span dir="ltr">{agent.phone}</span>
                         </div>
@@ -645,8 +587,8 @@ export default function LiveMap() {
               );
             })}
 
-          {/* الحالات */}
-          {(filter === "all" || filter === "cases") &&
+          {/* 📋 الحالات */}
+          {showCases &&
             activeCases.map((c) => {
               const isLost = c.type === "lost";
               const color = isLost ? "#DC2626" : "#10B981";
@@ -700,11 +642,6 @@ export default function LiveMap() {
                             <strong>العمر:</strong> {c.age} سنة
                           </div>
                         )}
-                        {c.province && (
-                          <div style={{ marginBottom: "4px" }}>
-                            <strong>السكن:</strong> {c.province}
-                          </div>
-                        )}
                         <div style={{ marginBottom: "4px" }}>
                           <strong>الموقع:</strong>{" "}
                           {c.currentPillar || "غير محدد"}
@@ -713,26 +650,6 @@ export default function LiveMap() {
                           <strong>رقم الحالة:</strong>{" "}
                           <span dir="ltr">{c.caseNumber}</span>
                         </div>
-                        <div style={{ marginBottom: "4px" }}>
-                          <strong>سجّلها:</strong>{" "}
-                          {c.reportedByEmployeeId || c.reportedByName}
-                        </div>
-                        {c.priority === "urgent" && (
-                          <div
-                            style={{
-                              marginTop: "6px",
-                              padding: "3px 6px",
-                              backgroundColor: "#DC2626",
-                              color: "white",
-                              borderRadius: "4px",
-                              fontSize: "11px",
-                              fontWeight: "700",
-                              textAlign: "center",
-                            }}
-                          >
-                            ⚠️ عاجل
-                          </div>
-                        )}
                       </div>
                     </div>
                   </Popup>
@@ -741,7 +658,33 @@ export default function LiveMap() {
             })}
         </MapContainer>
 
-        {/* زر التكبير/التصغير (اختياري — Leaflet فيه default) */}
+        {/* زر Fullscreen */}
+        <button
+          onClick={() => setIsFullscreen(!isFullscreen)}
+          style={{
+            position: "absolute",
+            top: "1rem",
+            left: "1rem",
+            zIndex: 1000,
+            width: "44px",
+            height: "44px",
+            borderRadius: "10px",
+            border: `2px solid ${C.gold}`,
+            backgroundColor: C.bgCard,
+            color: C.gold,
+            cursor: "pointer",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
+            fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+          }}
+          title={isFullscreen ? "رجوع" : "ملء الشاشة"}
+        >
+          {isFullscreen ? <Minimize2 size={20} /> : <Maximize2 size={20} />}
+        </button>
+
+        {/* أزرار التكبير */}
         <div
           style={{
             position: "absolute",
@@ -759,15 +702,14 @@ export default function LiveMap() {
         >
           <button
             onClick={() => {
-              // Leaflet default zoom control
               const zoomInBtn = document.querySelector(
                 ".leaflet-control-zoom-in"
               ) as HTMLElement;
               zoomInBtn?.click();
             }}
             style={{
-              width: "28px",
-              height: "28px",
+              width: "32px",
+              height: "32px",
               border: "none",
               borderRadius: "4px",
               backgroundColor: "transparent",
@@ -779,7 +721,7 @@ export default function LiveMap() {
             }}
             title="تكبير"
           >
-            <ZoomIn size={16} />
+            <ZoomIn size={18} />
           </button>
           <button
             onClick={() => {
@@ -789,8 +731,8 @@ export default function LiveMap() {
               zoomOutBtn?.click();
             }}
             style={{
-              width: "28px",
-              height: "28px",
+              width: "32px",
+              height: "32px",
               border: "none",
               borderRadius: "4px",
               backgroundColor: "transparent",
@@ -802,52 +744,55 @@ export default function LiveMap() {
             }}
             title="تصغير"
           >
-            <ZoomOut size={16} />
+            <ZoomOut size={18} />
           </button>
         </div>
       </div>
 
       {/* الدليل */}
-      <div
-        style={{
-          marginTop: "1rem",
-          backgroundColor: C.bgCard,
-          border: `2px solid ${C.border}`,
-          borderRadius: "12px",
-          padding: "1rem",
-        }}
-      >
-        <h3
-          style={{
-            fontSize: "0.9rem",
-            fontWeight: "800",
-            color: C.textPrimary,
-            margin: 0,
-            marginBottom: "0.75rem",
-            display: "flex",
-            alignItems: "center",
-            gap: "0.5rem",
-          }}
-        >
-          <Layers size={18} style={{ color: C.gold }} />
-          دليل الرموز
-        </h3>
+      {!isFullscreen && (
         <div
           style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-            gap: "0.5rem",
+            marginTop: "1rem",
+            backgroundColor: C.bgCard,
+            border: `2px solid ${C.border}`,
+            borderRadius: "12px",
+            padding: "1rem",
           }}
         >
-          <LegendItem color="#C9A227" label="🏛️ وحدة السيطرة المركزية (1129)" />
-          <LegendItem color="#3B82F6" label="🟢 مفرزة ١ (1218)" />
-          <LegendItem color="#F59E0B" label="🟢 مفرزة ٢ (1081)" />
-          <LegendItem color="#8B5CF6" label="🟢 مفرزة ٣ (1076)" />
-          <LegendItem color="#10B981" label="👤 عنصر ميداني" />
-          <LegendItem color="#DC2626" label="🔴 حالة فقدان" />
-          <LegendItem color="#10B981" label="🟢 حالة عثور" />
+          <h3
+            style={{
+              fontSize: "0.9rem",
+              fontWeight: "800",
+              color: C.textPrimary,
+              margin: 0,
+              marginBottom: "0.75rem",
+              display: "flex",
+              alignItems: "center",
+              gap: "0.5rem",
+            }}
+          >
+            <Layers size={18} style={{ color: C.gold }} />
+            دليل الرموز
+          </h3>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+              gap: "0.5rem",
+            }}
+          >
+            <LegendItem color="#C9A227" label="🏛️ وحدة السيطرة المركزية (1129)" />
+            <LegendItem color="#3B82F6" label="🟢 مفرزة ١ (1218)" />
+            <LegendItem color="#F59E0B" label="🟢 مفرزة ٢ (1081)" />
+            <LegendItem color="#8B5CF6" label="🟢 مفرزة ٣ (1076)" />
+            <LegendItem color="#F59E0B" label="👤 عنصر ميداني (برتقالي)" />
+            <LegendItem color="#DC2626" label="🔴 حالة فقدان" />
+            <LegendItem color="#10B981" label="🟢 حالة عثور" />
+            <LegendItem color="#00BFFF" label="🛣️ طريق ياحسين" />
+          </div>
         </div>
-      </div>
+      )}
     </AdminLayout>
   );
 }

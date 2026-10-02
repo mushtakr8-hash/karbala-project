@@ -3,10 +3,7 @@
 // ═══════════════════════════════════════════════════════════
 //
 // المصدر: BRouter (مسار حقيقي من OpenStreetMap)
-// الطول: 5,242 متر (5.2 كم)
-// عدد النقاط: 48 نقطة
-// المسافة بين الأعمدة: 30 متر
-// نطاق الأعمدة: 1076 → 1218 (142 عمود)
+// نظام التوزيع: Anchor-Based (كل مفرزة مربوطة بعمودها)
 //
 // ═══════════════════════════════════════════════════════════
 
@@ -35,7 +32,7 @@ export interface Pillar {
 }
 
 // ═══════════════════════════════════════════════════════════
-// 🏛️ المفارز الأربعة (إحداثيات حقيقية من GPS)
+// 🏛️ المفارز الأربعة (إحداثيات حقيقية GPS)
 // ═══════════════════════════════════════════════════════════
 
 export const STATIONS: Station[] = [
@@ -86,9 +83,8 @@ export const STATIONS: Station[] = [
 ];
 
 // ═══════════════════════════════════════════════════════════
-// 🛣️ مسار طريق ياحسين الحقيقي (48 نقطة من BRouter)
+// 🛣️ مسار طريق ياحسين الحقيقي (48 نقطة)
 // ═══════════════════════════════════════════════════════════
-// الإحداثيات بترتيب: من مفرزة ١ (شمالاً) → مفرزة ٣ (جنوباً)
 
 export const ROUTE_COORDINATES: RoutePoint[] = [
   { lat: 32.926040, lng: 44.364519 },
@@ -143,29 +139,44 @@ export const ROUTE_COORDINATES: RoutePoint[] = [
 ];
 
 // ═══════════════════════════════════════════════════════════
+// 🎯 Anchor Points (نقاط الربط)
+// ═══════════════════════════════════════════════════════════
+
+export interface AnchorPoint {
+  pillar: number;
+  stationId: string;
+  lat: number;
+  lng: number;
+  routeDistance: number;
+  routePercent: number;
+}
+
+export const ANCHOR_POINTS: Omit<AnchorPoint, "routeDistance" | "routePercent">[] = [
+  { pillar: 1218, stationId: "m1", lat: 32.925691, lng: 44.364510 },
+  { pillar: 1129, stationId: "central", lat: 32.896195, lng: 44.355938 },
+  { pillar: 1081, stationId: "m2", lat: 32.882392, lng: 44.351356 },
+  { pillar: 1076, stationId: "m3", lat: 32.880282, lng: 44.350733 },
+];
+
+// ═══════════════════════════════════════════════════════════
 // 📏 الثوابت
 // ═══════════════════════════════════════════════════════════
 
-export const PILLAR_SPACING = 30; // متر بين كل عمودين
-export const FIRST_PILLAR = 1218; // عمود مفرزة ١ (البداية)
-export const LAST_PILLAR = 1076;  // عمود مفرزة ٣ (النهاية)
-export const TOTAL_PILLARS = FIRST_PILLAR - LAST_PILLAR + 1; // 143 عمود
+export const FIRST_PILLAR = 1218;
+export const LAST_PILLAR = 1076;
+export const TOTAL_PILLARS = FIRST_PILLAR - LAST_PILLAR + 1; // 143
 
 // ═══════════════════════════════════════════════════════════
 // 🧮 دوال حسابية
 // ═══════════════════════════════════════════════════════════
 
-/**
- * حساب المسافة بين نقطتين (Haversine formula)
- * @returns المسافة بالأمتار
- */
 export function haversineDistance(
   lat1: number,
   lng1: number,
   lat2: number,
   lng2: number
 ): number {
-  const R = 6371000; // نصف قطر الأرض بالأمتار
+  const R = 6371000;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLng = ((lng2 - lng1) * Math.PI) / 180;
   const a =
@@ -178,9 +189,6 @@ export function haversineDistance(
   return R * c;
 }
 
-/**
- * حساب المسافات التراكمية على طول المسار
- */
 export function calculateRouteDistances(): number[] {
   const distances: number[] = [0];
   for (let i = 1; i < ROUTE_COORDINATES.length; i++) {
@@ -192,16 +200,12 @@ export function calculateRouteDistances(): number[] {
   return distances;
 }
 
-/**
- * الحصول على نقطة على المسار عند مسافة معينة
- */
 export function getPointAtDistance(distance: number): RoutePoint | null {
   const distances = calculateRouteDistances();
   const totalLength = distances[distances.length - 1];
 
   if (distance < 0 || distance > totalLength) return null;
 
-  // ابحث عن القطاع المناسب
   for (let i = 0; i < distances.length - 1; i++) {
     if (distance >= distances[i] && distance <= distances[i + 1]) {
       const segmentLength = distances[i + 1] - distances[i];
@@ -221,23 +225,87 @@ export function getPointAtDistance(distance: number): RoutePoint | null {
 }
 
 /**
- * توزيع جميع الأعمدة (142 عمود) على طول المسار
+ * ⚡ البحث عن أقرب نقطة على المسار (طريقة دقيقة: نمر على كل القطاعات)
+ */
+export function findClosestPointOnRoute(
+  lat: number,
+  lng: number
+): { distance: number; percent: number } {
+  const distances = calculateRouteDistances();
+  const totalLength = distances[distances.length - 1];
+
+  let minDist = Infinity;
+  let bestDistance = 0;
+
+  // نمر على كل الأزواج (n-1) ونختبر نقاط داخل كل قطاع
+  for (let i = 0; i < ROUTE_COORDINATES.length - 1; i++) {
+    const p1 = ROUTE_COORDINATES[i];
+    const p2 = ROUTE_COORDINATES[i + 1];
+    const segLen = distances[i + 1] - distances[i];
+
+    // نقاط الاختبار داخل القطاع (21 نقطة)
+    const STEPS = 20;
+    for (let s = 0; s <= STEPS; s++) {
+      const t = s / STEPS;
+      const testLat = p1.lat + (p2.lat - p1.lat) * t;
+      const testLng = p1.lng + (p2.lng - p1.lng) * t;
+      const d = haversineDistance(lat, lng, testLat, testLng);
+      if (d < minDist) {
+        minDist = d;
+        bestDistance = distances[i] + segLen * t;
+      }
+    }
+  }
+
+  return {
+    distance: bestDistance,
+    percent: totalLength === 0 ? 0 : bestDistance / totalLength,
+  };
+}
+
+export function calculateAnchors(): AnchorPoint[] {
+  return ANCHOR_POINTS.map((anchor) => {
+    const { distance, percent } = findClosestPointOnRoute(anchor.lat, anchor.lng);
+    return {
+      ...anchor,
+      routeDistance: distance,
+      routePercent: percent,
+    };
+  });
+}
+
+/**
+ * 🎯 توزيع الأعمدة بنظام Anchor-Based
+ * 
+ * كل مفرزة مربوطة بعمودها الصحيح
+ * الأعمدة بين كل مفرزتين موزعة بالتساوي
  */
 export function calculateAllPillars(): Pillar[] {
-  const distances = calculateRouteDistances();
-  const totalLength = distances[distances.length - 1]; // بالمتر
-
+  const anchors = calculateAnchors();
   const pillars: Pillar[] = [];
-  const numPillars = TOTAL_PILLARS; // 143
 
-  for (let i = 0; i < numPillars; i++) {
-    const t = numPillars === 1 ? 0 : i / (numPillars - 1);
-    const dist = t * totalLength;
-    const point = getPointAtDistance(dist);
+  // ترتيب: من عمود 1218 إلى 1076
+  const sortedAnchors = [...anchors].sort((a, b) => b.pillar - a.pillar);
 
-    if (point) {
+  for (let i = 0; i < sortedAnchors.length - 1; i++) {
+    const startAnchor = sortedAnchors[i];
+    const endAnchor = sortedAnchors[i + 1];
+
+    const pillarCount = startAnchor.pillar - endAnchor.pillar;
+    const startDist = startAnchor.routeDistance;
+    const endDist = endAnchor.routeDistance;
+
+    // نضيف كل عمود في القطاع (بدون النهاية، عشان ما يتكرر)
+    for (let j = 0; j < pillarCount; j++) {
+      const t = pillarCount === 0 ? 0 : j / pillarCount;
+      const dist = startDist + (endDist - startDist) * t;
+      const point = getPointAtDistance(dist);
+      if (!point) continue;
+
+      const pillarNumber = startAnchor.pillar - j;
+
       pillars.push({
-        number: FIRST_PILLAR - i,
+        number: pillarNumber,
         lat: point.lat,
         lng: point.lng,
         distanceFromStart: dist,
@@ -245,12 +313,21 @@ export function calculateAllPillars(): Pillar[] {
     }
   }
 
-  return pillars;
+  // نضيف آخر عمود (1076)
+  const lastAnchor = sortedAnchors[sortedAnchors.length - 1];
+  const lastPoint = getPointAtDistance(lastAnchor.routeDistance);
+  if (lastPoint) {
+    pillars.push({
+      number: lastAnchor.pillar,
+      lat: lastPoint.lat,
+      lng: lastPoint.lng,
+      distanceFromStart: lastAnchor.routeDistance,
+    });
+  }
+
+  return pillars.sort((a, b) => b.number - a.number);
 }
 
-/**
- * إيجاد أقرب عمود لنقطة معينة
- */
 export function findNearestPillar(lat: number, lng: number): Pillar | null {
   const pillars = calculateAllPillars();
   if (pillars.length === 0) return null;
@@ -269,9 +346,6 @@ export function findNearestPillar(lat: number, lng: number): Pillar | null {
   return nearest;
 }
 
-/**
- * حساب طول المسار الكامل بالأمتار
- */
 export function getTotalRouteLength(): number {
   const distances = calculateRouteDistances();
   return distances[distances.length - 1];
