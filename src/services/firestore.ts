@@ -100,6 +100,7 @@ export async function createUser(user: User): Promise<boolean> {
   }
 }
 
+// ⚡ محدّث: يصحح active حسب status
 export async function updateUserStatus(
   code: string,
   status: "online" | "offline",
@@ -107,15 +108,17 @@ export async function updateUserStatus(
 ): Promise<boolean> {
   try {
     const ref = doc(db, COLLECTIONS.USERS, code);
+    const now = Date.now();
     const data: Record<string, unknown> = {
       status,
-      lastSeenAt: Date.now(),
+      lastSeenAt: now,
+      active: status === "online", // ⚡ active = online فقط
     };
     if (location) {
       data.lastLocation = location;
     }
     if (status === "online") {
-      data.currentSessionStart = Date.now();
+      data.currentSessionStart = now;
     } else {
       data.currentSessionStart = null;
     }
@@ -198,7 +201,6 @@ export async function createCase(caseData: Case): Promise<boolean> {
   }
 }
 
-// ⚡ تحديث محصّن ضد undefined
 export async function updateCase(
   id: string,
   updates: Partial<Case>

@@ -22,6 +22,7 @@ import "leaflet/dist/leaflet.css";
 import {
   Map as MapIcon,
   Users,
+  User as UserIcon,
   MapPin,
   AlertCircle,
   CheckCircle2,
@@ -35,11 +36,12 @@ import {
 } from "lucide-react";
 
 // ═══════════════════════════════════════════
-// 🎨 ألوان
+// 🎨 الألوان
 // ═══════════════════════════════════════════
 
 const ROUTE_COLOR = "#00BFFF";
 const ROUTE_SHADOW = "rgba(0, 191, 255, 0.3)";
+const ONLINE_THRESHOLD_MS = 5 * 60 * 1000; // 5 دقائق
 
 // ═══════════════════════════════════════════
 // أيقونة العنصر
@@ -192,10 +194,19 @@ export default function LiveMap() {
     return users.filter((u) => u.role === "agent");
   }, [users]);
 
+  // ⚡ الفلتر الجديد: online + عنده موقع + lastSeenAt حديث
   const agentsWithLocation = useMemo(() => {
-    return agents.filter(
-      (u) => u.lastLocation?.lat && u.lastLocation?.lng
-    );
+    const now = Date.now();
+    return agents.filter((u) => {
+      // 1. عنده موقع
+      if (!u.lastLocation?.lat || !u.lastLocation?.lng) return false;
+      // 2. online فقط
+      if (u.status !== "online") return false;
+      // 3. lastSeenAt حديث (خلال 5 دقائق)
+      if (!u.lastSeenAt) return false;
+      if (now - u.lastSeenAt > ONLINE_THRESHOLD_MS) return false;
+      return true;
+    });
   }, [agents]);
 
   const activeCases = useMemo(() => {
@@ -219,20 +230,15 @@ export default function LiveMap() {
   const stats = useMemo(() => {
     return {
       totalAgents: agents.length,
-      onlineAgents: agents.filter((u) => u.status === "online").length,
+      onlineAgents: agentsWithLocation.length, // ⚡ يعرض الفعليين
       totalCases: activeCases.length,
       lostCases: activeCases.filter((c) => c.type === "lost").length,
       foundCases: activeCases.filter((c) => c.type === "found").length,
     };
-  }, [agents, activeCases]);
-
-  // ⚡ عرض العناصر/الحالات حسب الفلتر
-  const showAgents = filter === "all" || filter === "agents";
-  const showCases = filter === "all" || filter === "cases";
+  }, [agents, agentsWithLocation, activeCases]);
 
   return (
     <AdminLayout>
-      {/* العنوان */}
       {!isFullscreen && (
         <div style={{ marginBottom: "1rem" }}>
           <h1
@@ -263,7 +269,6 @@ export default function LiveMap() {
         </div>
       )}
 
-      {/* إحصائيات */}
       {!isFullscreen && (
         <div
           style={{
@@ -281,7 +286,7 @@ export default function LiveMap() {
           />
           <MiniStat
             icon={<Navigation size={16} />}
-            label="متصل"
+            label="متصل الآن"
             value={stats.onlineAgents}
             color={C.success}
           />
@@ -300,7 +305,6 @@ export default function LiveMap() {
         </div>
       )}
 
-      {/* الفلاتر */}
       {!isFullscreen && (
         <div
           style={{
@@ -313,19 +317,19 @@ export default function LiveMap() {
         >
           <FilterButton
             active={filter === "all"}
-            onClick={() => setFilter(filter === "all" ? "none" as FilterType : "all")}
+            onClick={() => setFilter("all")}
             label="الكل"
             color={C.gold}
           />
           <FilterButton
             active={filter === "agents"}
-            onClick={() => setFilter(filter === "agents" ? "none" as FilterType : "agents")}
-            label={`العناصر (${agentsWithLocation.length})`}
+            onClick={() => setFilter("agents")}
+            label={`العناصر المتصلة (${agentsWithLocation.length})`}
             color="#F59E0B"
           />
           <FilterButton
             active={filter === "cases"}
-            onClick={() => setFilter(filter === "cases" ? "none" as FilterType : "cases")}
+            onClick={() => setFilter("cases")}
             label={`الحالات (${activeCases.length})`}
             color={C.danger}
           />
@@ -378,7 +382,6 @@ export default function LiveMap() {
         </div>
       )}
 
-      {/* الخريطة */}
       <div
         style={{
           backgroundColor: C.bgCard,
@@ -408,7 +411,6 @@ export default function LiveMap() {
             maxZoom={19}
           />
 
-          {/* 🛣️ المسار - ظل */}
           <Polyline
             positions={routePositions}
             pathOptions={{
@@ -420,7 +422,6 @@ export default function LiveMap() {
             }}
           />
 
-          {/* 🛣️ المسار - أساسي */}
           <Polyline
             positions={routePositions}
             pathOptions={{
@@ -432,7 +433,6 @@ export default function LiveMap() {
             }}
           />
 
-          {/* 🔵 نقاط الأعمدة - أوضح وأكبر */}
           {showPillars &&
             allPillars.map((p) => (
               <CircleMarker
@@ -440,9 +440,9 @@ export default function LiveMap() {
                 center={[p.lat, p.lng]}
                 radius={5}
                 pathOptions={{
-                  color: "#1E3A8A",
-                  fillColor: "#60A5FA",
-                  fillOpacity: 1,
+                  color: "#1E40AF",
+                  fillColor: "#3B82F6",
+                  fillOpacity: 0.9,
                   weight: 2,
                 }}
               >
@@ -452,7 +452,6 @@ export default function LiveMap() {
               </CircleMarker>
             ))}
 
-          {/* 🏛️ المفارز */}
           {STATIONS.map((station) => (
             <Marker
               key={station.id}
@@ -507,8 +506,7 @@ export default function LiveMap() {
             </Marker>
           ))}
 
-          {/* 👤 العناصر */}
-          {showAgents &&
+          {(filter === "all" || filter === "agents") &&
             agentsWithLocation.map((agent) => {
               const isOnline = agent.status === "online";
               return (
@@ -532,7 +530,7 @@ export default function LiveMap() {
                         style={{
                           fontSize: "14px",
                           fontWeight: "800",
-                          color: isOnline ? "#10B981" : "#64748B",
+                          color: "#F59E0B",
                           margin: "0 0 6px 0",
                         }}
                       >
@@ -558,11 +556,11 @@ export default function LiveMap() {
                           <strong>الحالة:</strong>{" "}
                           <span
                             style={{
-                              color: isOnline ? "#10B981" : "#64748B",
+                              color: "#10B981",
                               fontWeight: "700",
                             }}
                           >
-                            {isOnline ? "🟢 متصل" : "⚪ غير متصل"}
+                            🟢 متصل
                           </span>
                         </div>
                         {agent.lastLocation?.pillar && (
@@ -571,13 +569,13 @@ export default function LiveMap() {
                             {agent.lastLocation.pillar}
                           </div>
                         )}
-                        {agent.lastLocation?.note && (
-                          <div style={{ marginBottom: "4px" }}>
-                            <strong>ملاحظة:</strong>{" "}
-                            {agent.lastLocation.note}
-                          </div>
-                        )}
-                        <div style={{ marginTop: "6px", fontSize: "11px", color: "#888" }}>
+                        <div
+                          style={{
+                            marginTop: "6px",
+                            fontSize: "11px",
+                            color: "#888",
+                          }}
+                        >
                           {getTimeAgo(agent.lastSeenAt)}
                         </div>
                       </div>
@@ -587,8 +585,7 @@ export default function LiveMap() {
               );
             })}
 
-          {/* 📋 الحالات */}
-          {showCases &&
+          {(filter === "all" || filter === "cases") &&
             activeCases.map((c) => {
               const isLost = c.type === "lost";
               const color = isLost ? "#DC2626" : "#10B981";
@@ -658,7 +655,6 @@ export default function LiveMap() {
             })}
         </MapContainer>
 
-        {/* زر Fullscreen */}
         <button
           onClick={() => setIsFullscreen(!isFullscreen)}
           style={{
@@ -684,7 +680,6 @@ export default function LiveMap() {
           {isFullscreen ? <Minimize2 size={20} /> : <Maximize2 size={20} />}
         </button>
 
-        {/* أزرار التكبير */}
         <div
           style={{
             position: "absolute",
@@ -749,7 +744,6 @@ export default function LiveMap() {
         </div>
       </div>
 
-      {/* الدليل */}
       {!isFullscreen && (
         <div
           style={{
@@ -789,7 +783,7 @@ export default function LiveMap() {
             <LegendItem color="#F59E0B" label="👤 عنصر ميداني (برتقالي)" />
             <LegendItem color="#DC2626" label="🔴 حالة فقدان" />
             <LegendItem color="#10B981" label="🟢 حالة عثور" />
-            <LegendItem color="#00BFFF" label="🛣️ طريق ياحسين" />
+            <LegendItem color="#00BFFF" label="🛣️ طريق ياحسين (المسار)" />
           </div>
         </div>
       )}

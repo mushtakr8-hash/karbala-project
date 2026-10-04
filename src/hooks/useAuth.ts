@@ -89,6 +89,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       const updatedUser: User = {
         ...user,
         status: "online",
+        active: true,
         lastSeenAt: now,
         currentSessionStart: now,
       };
@@ -121,6 +122,7 @@ export const useAuth = create<AuthState>((set, get) => ({
 
         await updateDoc(doc(db, "users", code), {
           status: "online",
+          active: true,
           lastSeenAt: now,
           currentSessionStart: now,
         });
@@ -245,7 +247,6 @@ export const useAuth = create<AuthState>((set, get) => ({
 
             await updateSessionLocal(closedSession);
 
-            // ⚡ تحديث Firebase مباشر
             try {
               await updateDoc(doc(db, "sessions", activeSession.id), {
                 logoutAt: now,
@@ -270,6 +271,7 @@ export const useAuth = create<AuthState>((set, get) => ({
         const updatedUser: User = {
           ...user,
           status: "offline",
+          active: false,            // ⚡ هذا الإصلاح
           accumulatedSeconds: newAccumulated,
           currentSessionStart: undefined,
           lastSeenAt: now,
@@ -277,10 +279,10 @@ export const useAuth = create<AuthState>((set, get) => ({
 
         await saveUserLocal(updatedUser);
 
-        // ⚡ تحديث Firebase مباشر
         try {
           await updateDoc(doc(db, "users", user.code), {
             status: "offline",
+            active: false,           // ⚡ هذا الإصلاح
             accumulatedSeconds: newAccumulated,
             currentSessionStart: null,
             lastSeenAt: now,
@@ -341,6 +343,7 @@ export const useAuth = create<AuthState>((set, get) => ({
             ? {
                 ...freshUser,
                 status: "online",
+                active: true,
                 lastSeenAt: now,
                 currentSessionStart: now,
               }
@@ -373,6 +376,7 @@ export const useAuth = create<AuthState>((set, get) => ({
 
             await updateDoc(doc(db, "users", freshUser.code), {
               status: "online",
+              active: true,
               lastSeenAt: now,
               currentSessionStart: now,
             });
@@ -415,12 +419,11 @@ function startHeartbeat(code: string): void {
     clearInterval(heartbeatInterval);
   }
 
-  // نبضة فورية
   sendHeartbeat(code);
 
   heartbeatInterval = window.setInterval(() => {
     sendHeartbeat(code);
-  }, 30000); // كل 30 ثانية
+  }, 30000);
 }
 
 function stopHeartbeat(): void {
@@ -435,6 +438,7 @@ async function sendHeartbeat(code: string): Promise<void> {
     await updateDoc(doc(db, "users", code), {
       lastSeenAt: Date.now(),
       status: "online",
+      active: true,
     });
   } catch (err) {
     console.warn("Heartbeat failed:", err);
@@ -448,11 +452,9 @@ if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", () => {
     const state = useAuth.getState();
     if (state.user && state.user.role === "agent") {
-      // استخدام fetch beacon مع setDoc — لا يمكن الانتظار
       const code = state.user.code;
       const now = Date.now();
 
-      // محاولة سريعة
       try {
         navigator.sendBeacon?.(
           `https://firestore.googleapis.com/v1/projects/missing-center/databases/(default)/documents/users/${code}`,
@@ -462,7 +464,6 @@ if (typeof window !== "undefined") {
         // تجاهل
       }
 
-      // نضع في localStorage للإشارة
       localStorage.setItem(
         "karbala_pending_offline",
         JSON.stringify({ code, at: now })
