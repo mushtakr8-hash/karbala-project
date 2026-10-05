@@ -4,7 +4,6 @@ import { db } from "../firebase/config";
 import { doc, onSnapshot, setDoc, updateDoc } from "firebase/firestore";
 import {
   saveUserLocal,
-  getUserLocal,
   saveSettingLocal,
   getSettingLocal,
   saveSessionLocal,
@@ -74,7 +73,9 @@ export const useAuth = create<AuthState>((set, get) => ({
         return false;
       }
 
-      if (!user.active) {
+      // ⚡ إصلاح جذري: بس إذا active === false صريح يرفض
+      // الحسابات اللي ما عندها active (undefined) → تشتغل
+      if (user.active === false) {
         set({ loading: false, error: "الحساب معطّل — راجع الإدارة" });
         return false;
       }
@@ -89,9 +90,9 @@ export const useAuth = create<AuthState>((set, get) => ({
       const updatedUser: User = {
         ...user,
         status: "online",
-        active: true,
         lastSeenAt: now,
         currentSessionStart: now,
+        active: true,
       };
 
       await saveUserLocal(updatedUser);
@@ -108,7 +109,7 @@ export const useAuth = create<AuthState>((set, get) => ({
 
       await saveSessionLocal(newSession);
 
-      // ⚡ حفظ في Firebase — مباشر
+      // ⚡ حفظ في Firebase
       try {
         await setDoc(doc(db, "sessions", sessionId), {
           id: sessionId,
@@ -122,9 +123,9 @@ export const useAuth = create<AuthState>((set, get) => ({
 
         await updateDoc(doc(db, "users", code), {
           status: "online",
-          active: true,
           lastSeenAt: now,
           currentSessionStart: now,
+          active: true,
         });
       } catch (err) {
         console.warn("Firebase update failed, using queue:", err);
@@ -271,7 +272,6 @@ export const useAuth = create<AuthState>((set, get) => ({
         const updatedUser: User = {
           ...user,
           status: "offline",
-          active: false,            // ⚡ هذا الإصلاح
           accumulatedSeconds: newAccumulated,
           currentSessionStart: undefined,
           lastSeenAt: now,
@@ -282,7 +282,6 @@ export const useAuth = create<AuthState>((set, get) => ({
         try {
           await updateDoc(doc(db, "users", user.code), {
             status: "offline",
-            active: false,           // ⚡ هذا الإصلاح
             accumulatedSeconds: newAccumulated,
             currentSessionStart: null,
             lastSeenAt: now,
@@ -327,7 +326,8 @@ export const useAuth = create<AuthState>((set, get) => ({
     try {
       const savedUser = await getSettingLocal<User | null>(STORAGE_KEY);
 
-      if (savedUser && savedUser.active) {
+      // ⚡ إصلاح: بس إذا active === false صريح يرفض
+      if (savedUser && savedUser.active !== false) {
         let freshUser = savedUser;
         try {
           const remote = await getUser(savedUser.code);
@@ -343,7 +343,6 @@ export const useAuth = create<AuthState>((set, get) => ({
             ? {
                 ...freshUser,
                 status: "online",
-                active: true,
                 lastSeenAt: now,
                 currentSessionStart: now,
               }
@@ -376,7 +375,6 @@ export const useAuth = create<AuthState>((set, get) => ({
 
             await updateDoc(doc(db, "users", freshUser.code), {
               status: "online",
-              active: true,
               lastSeenAt: now,
               currentSessionStart: now,
             });
@@ -412,7 +410,7 @@ export const useAuth = create<AuthState>((set, get) => ({
 }));
 
 // ═══════════════════════════════════════════
-// Heartbeat: تحديث lastSeenAt كل 30 ثانية
+// Heartbeat
 // ═══════════════════════════════════════════
 function startHeartbeat(code: string): void {
   if (heartbeatInterval !== null) {
@@ -438,7 +436,6 @@ async function sendHeartbeat(code: string): Promise<void> {
     await updateDoc(doc(db, "users", code), {
       lastSeenAt: Date.now(),
       status: "online",
-      active: true,
     });
   } catch (err) {
     console.warn("Heartbeat failed:", err);

@@ -1,7 +1,12 @@
 import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
-import { subscribeToUsers, subscribeToCases } from "../../services/firestore";
+import {
+  subscribeToUsers,
+  subscribeToCases,
+  updateCase,
+} from "../../services/firestore";
+import { saveCaseLocal } from "../../offline/db";
 import type { User, Case } from "../../types";
 import {
   STATIONS,
@@ -19,10 +24,10 @@ import {
 } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import toast from "react-hot-toast";
 import {
   Map as MapIcon,
   Users,
-  User as UserIcon,
   MapPin,
   AlertCircle,
   CheckCircle2,
@@ -33,6 +38,8 @@ import {
   ZoomOut,
   Maximize2,
   Minimize2,
+  Trash2,
+  Eye,
 } from "lucide-react";
 
 // ═══════════════════════════════════════════
@@ -41,34 +48,40 @@ import {
 
 const ROUTE_COLOR = "#00BFFF";
 const ROUTE_SHADOW = "rgba(0, 191, 255, 0.3)";
-const ONLINE_THRESHOLD_MS = 5 * 60 * 1000; // 5 دقائق
 
 // ═══════════════════════════════════════════
-// أيقونة العنصر
+// 🕐 حساب المتصلين
+// ═══════════════════════════════════════════
+
+const ONLINE_TIMEOUT_MS = 2 * 60 * 1000;
+
+function isAgentOnline(user: User): boolean {
+  if (user.status !== "online") return false;
+  if (!user.lastSeenAt) return false;
+  return Date.now() - user.lastSeenAt < ONLINE_TIMEOUT_MS;
+}
+
+// ═══════════════════════════════════════════
+// 🎨 أيقونة العنصر
 // ═══════════════════════════════════════════
 
 function getAgentIcon(user: User, isOnline: boolean): L.DivIcon {
-  let color = "#F59E0B";
-  let border = "#B45309";
-
-  if (user.code === "admin") {
-    color = "#C9A227";
-    border = "#8B6914";
-  }
+  const color = "#F59E0B";
+  const border = "#B45309";
 
   return L.divIcon({
     className: "custom-agent-marker",
     html: `
       <div style="
-        width: 32px;
-        height: 32px;
+        width: 34px;
+        height: 34px;
         background: ${color};
         border: 3px solid ${border};
         border-radius: 50%;
         display: flex;
         align-items: center;
         justify-content: center;
-        box-shadow: 0 2px 8px rgba(0,0,0,0.4), 0 0 ${isOnline ? "15px" : "0"} ${color}80;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.4), 0 0 15px ${color}80;
         position: relative;
       ">
         <div style="
@@ -77,30 +90,27 @@ function getAgentIcon(user: User, isOnline: boolean): L.DivIcon {
           background: white;
           border-radius: 50%;
         "></div>
-        ${
-          isOnline
-            ? `<div style="
-                position: absolute;
-                top: -3px;
-                right: -3px;
-                width: 12px;
-                height: 12px;
-                background: #10B981;
-                border: 2px solid white;
-                border-radius: 50%;
-              "></div>`
-            : ""
-        }
+        <div style="
+          position: absolute;
+          top: -3px;
+          right: -3px;
+          width: 12px;
+          height: 12px;
+          background: #10B981;
+          border: 2px solid white;
+          border-radius: 50%;
+          box-shadow: 0 0 6px #10B981;
+        "></div>
       </div>
     `,
-    iconSize: [32, 32],
-    iconAnchor: [16, 16],
-    popupAnchor: [0, -16],
+    iconSize: [34, 34],
+    iconAnchor: [17, 17],
+    popupAnchor: [0, -17],
   });
 }
 
 // ═══════════════════════════════════════════
-// أيقونة المفرزة
+// 🎨 أيقونة المفرزة
 // ═══════════════════════════════════════════
 
 function getStationIcon(station: (typeof STATIONS)[0]): L.DivIcon {
@@ -146,9 +156,7 @@ function getStationIcon(station: (typeof STATIONS)[0]): L.DivIcon {
 
 const C = {
   bgCard: "var(--bg-card)",
-  bgCardHover: "var(--bg-card-hover)",
   bgInput: "var(--bg-input)",
-  bgSecondary: "var(--bg-secondary)",
   gold: "var(--gold)",
   goldLight: "var(--gold-light)",
   textPrimary: "var(--text-primary)",
@@ -162,8 +170,6 @@ const C = {
   warning: "var(--warning)",
 };
 
-type FilterType = "all" | "agents" | "cases";
-
 // ═══════════════════════════════════════════
 // المكوّن الرئيسي
 // ═══════════════════════════════════════════
@@ -173,8 +179,11 @@ export default function LiveMap() {
 
   const [users, setUsers] = useState<User[]>([]);
   const [cases, setCases] = useState<Case[]>([]);
-  const [filter, setFilter] = useState<FilterType>("all");
+
+  const [showAgents, setShowAgents] = useState(true);
+  const [showCases, setShowCases] = useState(true);
   const [showPillars, setShowPillars] = useState(false);
+
   const [refreshKey, setRefreshKey] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -194,34 +203,28 @@ export default function LiveMap() {
     return users.filter((u) => u.role === "agent");
   }, [users]);
 
-  // ⚡ الفلتر الجديد: online + عنده موقع + lastSeenAt حديث
-  const agentsWithLocation = useMemo(() => {
-    const now = Date.now();
-    return agents.filter((u) => {
-      // 1. عنده موقع
-      if (!u.lastLocation?.lat || !u.lastLocation?.lng) return false;
-      // 2. online فقط
-      if (u.status !== "online") return false;
-      // 3. lastSeenAt حديث (خلال 5 دقائق)
-      if (!u.lastSeenAt) return false;
-      if (now - u.lastSeenAt > ONLINE_THRESHOLD_MS) return false;
-      return true;
-    });
+  const onlineAgents = useMemo(() => {
+    return agents.filter((u) => isAgentOnline(u));
   }, [agents]);
 
+  const agentsWithLocation = useMemo(() => {
+    return onlineAgents.filter(
+      (u) => u.lastLocation?.lat && u.lastLocation?.lng
+    );
+  }, [onlineAgents]);
+
+  // ⚡ الحالات النشطة — نستثني المسلّمة + المخفية من الخريطة
   const activeCases = useMemo(() => {
     return cases.filter(
       (c) =>
         c.status !== "delivered" &&
+        c.hiddenOnMap !== true &&
         c.reportedLocation?.lat !== 0 &&
         c.reportedLocation?.lng !== 0
     );
   }, [cases]);
 
-  const mapCenter: [number, number] = [
-    STATIONS[1].lat,
-    STATIONS[1].lng,
-  ];
+  const mapCenter: [number, number] = [STATIONS[1].lat, STATIONS[1].lng];
 
   const routePositions: [number, number][] = useMemo(() => {
     return ROUTE_COORDINATES.map((p) => [p.lat, p.lng]);
@@ -230,12 +233,50 @@ export default function LiveMap() {
   const stats = useMemo(() => {
     return {
       totalAgents: agents.length,
-      onlineAgents: agentsWithLocation.length, // ⚡ يعرض الفعليين
-      totalCases: activeCases.length,
+      onlineAgents: onlineAgents.length,
       lostCases: activeCases.filter((c) => c.type === "lost").length,
       foundCases: activeCases.filter((c) => c.type === "found").length,
     };
-  }, [agents, agentsWithLocation, activeCases]);
+  }, [agents, onlineAgents, activeCases]);
+
+  // ⚡ زر "الكل"
+  const handleAllToggle = () => {
+    const allVisible = showAgents && showCases;
+    if (allVisible) {
+      setShowAgents(false);
+      setShowCases(false);
+    } else {
+      setShowAgents(true);
+      setShowCases(true);
+    }
+  };
+
+  const allVisible = showAgents && showCases;
+
+  // ⚡ حذف إشارة الحالة من الخريطة
+  const handleHideCase = async (caseId: string, caseNumber: string) => {
+    if (!confirm(`إخفاء إشارة الحالة ${caseNumber} من الخريطة؟`)) return;
+
+    try {
+      const success = await updateCase(caseId, { hiddenOnMap: true });
+      if (!success) throw new Error("فشل التحديث");
+
+      // تحديث محلي
+      const target = cases.find((c) => c.id === caseId);
+      if (target) {
+        const updated: Case = { ...target, hiddenOnMap: true };
+        await saveCaseLocal(updated);
+        setCases((prev) =>
+          prev.map((c) => (c.id === caseId ? updated : c))
+        );
+      }
+
+      toast.success("تم إخفاء الإشارة من الخريطة");
+    } catch (err) {
+      console.error(err);
+      toast.error("فشل الإخفاء");
+    }
+  };
 
   return (
     <AdminLayout>
@@ -316,20 +357,20 @@ export default function LiveMap() {
           }}
         >
           <FilterButton
-            active={filter === "all"}
-            onClick={() => setFilter("all")}
+            active={allVisible}
+            onClick={handleAllToggle}
             label="الكل"
             color={C.gold}
           />
           <FilterButton
-            active={filter === "agents"}
-            onClick={() => setFilter("agents")}
+            active={showAgents}
+            onClick={() => setShowAgents((v) => !v)}
             label={`العناصر المتصلة (${agentsWithLocation.length})`}
             color="#F59E0B"
           />
           <FilterButton
-            active={filter === "cases"}
-            onClick={() => setFilter("cases")}
+            active={showCases}
+            onClick={() => setShowCases((v) => !v)}
             label={`الحالات (${activeCases.length})`}
             color={C.danger}
           />
@@ -438,11 +479,11 @@ export default function LiveMap() {
               <CircleMarker
                 key={p.number}
                 center={[p.lat, p.lng]}
-                radius={5}
+                radius={4}
                 pathOptions={{
-                  color: "#1E40AF",
-                  fillColor: "#3B82F6",
-                  fillOpacity: 0.9,
+                  color: "#FFFFFF",
+                  fillColor: "#FCD34D",
+                  fillOpacity: 0.95,
                   weight: 2,
                 }}
               >
@@ -506,86 +547,89 @@ export default function LiveMap() {
             </Marker>
           ))}
 
-          {(filter === "all" || filter === "agents") &&
-            agentsWithLocation.map((agent) => {
-              const isOnline = agent.status === "online";
-              return (
-                <Marker
-                  key={agent.code}
-                  position={[
-                    agent.lastLocation!.lat,
-                    agent.lastLocation!.lng,
-                  ]}
-                  icon={getAgentIcon(agent, isOnline)}
-                >
-                  <Popup>
-                    <div
+          {showAgents &&
+            agentsWithLocation.map((agent) => (
+              <Marker
+                key={agent.code}
+                position={[
+                  agent.lastLocation!.lat,
+                  agent.lastLocation!.lng,
+                ]}
+                icon={getAgentIcon(agent, true)}
+              >
+                <Popup>
+                  <div
+                    style={{
+                      fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+                      direction: "rtl",
+                      minWidth: "200px",
+                    }}
+                  >
+                    <h3
                       style={{
-                        fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-                        direction: "rtl",
-                        minWidth: "200px",
+                        fontSize: "14px",
+                        fontWeight: "800",
+                        color: "#F59E0B",
+                        margin: "0 0 6px 0",
                       }}
                     >
-                      <h3
-                        style={{
-                          fontSize: "14px",
-                          fontWeight: "800",
-                          color: "#F59E0B",
-                          margin: "0 0 6px 0",
-                        }}
-                      >
-                        {agent.name}
-                      </h3>
-                      <div
-                        style={{
-                          fontSize: "12px",
-                          color: "#666",
-                          padding: "4px 0",
-                          borderTop: "1px solid #eee",
-                        }}
-                      >
-                        <div style={{ marginBottom: "4px" }}>
-                          <strong>رمز العنصر:</strong>{" "}
-                          <span dir="ltr">{agent.employeeId || "—"}</span>
-                        </div>
-                        <div style={{ marginBottom: "4px" }}>
-                          <strong>الهاتف:</strong>{" "}
-                          <span dir="ltr">{agent.phone}</span>
-                        </div>
-                        <div style={{ marginBottom: "4px" }}>
-                          <strong>الحالة:</strong>{" "}
-                          <span
-                            style={{
-                              color: "#10B981",
-                              fontWeight: "700",
-                            }}
-                          >
-                            🟢 متصل
-                          </span>
-                        </div>
-                        {agent.lastLocation?.pillar && (
-                          <div style={{ marginBottom: "4px" }}>
-                            <strong>العمود:</strong>{" "}
-                            {agent.lastLocation.pillar}
-                          </div>
-                        )}
-                        <div
+                      {agent.name}
+                    </h3>
+                    <div
+                      style={{
+                        fontSize: "12px",
+                        color: "#666",
+                        padding: "4px 0",
+                        borderTop: "1px solid #eee",
+                      }}
+                    >
+                      <div style={{ marginBottom: "4px" }}>
+                        <strong>رمز العنصر:</strong>{" "}
+                        <span dir="ltr">{agent.employeeId || "—"}</span>
+                      </div>
+                      <div style={{ marginBottom: "4px" }}>
+                        <strong>الهاتف:</strong>{" "}
+                        <span dir="ltr">{agent.phone}</span>
+                      </div>
+                      <div style={{ marginBottom: "4px" }}>
+                        <strong>الحالة:</strong>{" "}
+                        <span
                           style={{
-                            marginTop: "6px",
-                            fontSize: "11px",
-                            color: "#888",
+                            color: "#10B981",
+                            fontWeight: "700",
                           }}
                         >
-                          {getTimeAgo(agent.lastSeenAt)}
+                          🟢 متصل
+                        </span>
+                      </div>
+                      {agent.lastLocation?.pillar && (
+                        <div style={{ marginBottom: "4px" }}>
+                          <strong>العمود:</strong>{" "}
+                          {agent.lastLocation.pillar}
                         </div>
+                      )}
+                      {agent.lastLocation?.note && (
+                        <div style={{ marginBottom: "4px" }}>
+                          <strong>ملاحظة:</strong>{" "}
+                          {agent.lastLocation.note}
+                        </div>
+                      )}
+                      <div
+                        style={{
+                          marginTop: "6px",
+                          fontSize: "11px",
+                          color: "#888",
+                        }}
+                      >
+                        {getTimeAgo(agent.lastSeenAt)}
                       </div>
                     </div>
-                  </Popup>
-                </Marker>
-              );
-            })}
+                  </div>
+                </Popup>
+              </Marker>
+            ))}
 
-          {(filter === "all" || filter === "cases") &&
+          {showCases &&
             activeCases.map((c) => {
               const isLost = c.type === "lost";
               const color = isLost ? "#DC2626" : "#10B981";
@@ -597,12 +641,12 @@ export default function LiveMap() {
                     c.reportedLocation.lat,
                     c.reportedLocation.lng,
                   ]}
-                  radius={8}
+                  radius={9}
                   pathOptions={{
                     color: color,
                     fillColor: color,
-                    fillOpacity: 0.7,
-                    weight: 2,
+                    fillOpacity: 0.75,
+                    weight: 3,
                   }}
                 >
                   <Popup>
@@ -610,7 +654,7 @@ export default function LiveMap() {
                       style={{
                         fontFamily: "'IBM Plex Sans Arabic', sans-serif",
                         direction: "rtl",
-                        minWidth: "220px",
+                        minWidth: "240px",
                       }}
                     >
                       <h3
@@ -618,7 +662,7 @@ export default function LiveMap() {
                           fontSize: "14px",
                           fontWeight: "800",
                           color: color,
-                          margin: "0 0 6px 0",
+                          margin: "0 0 8px 0",
                         }}
                       >
                         {isLost ? "🔴 حالة فقدان" : "🟢 حالة عثور"}
@@ -627,8 +671,10 @@ export default function LiveMap() {
                         style={{
                           fontSize: "12px",
                           color: "#666",
-                          padding: "4px 0",
+                          padding: "6px 0",
                           borderTop: "1px solid #eee",
+                          borderBottom: "1px solid #eee",
+                          marginBottom: "8px",
                         }}
                       >
                         <div style={{ marginBottom: "4px" }}>
@@ -639,6 +685,17 @@ export default function LiveMap() {
                             <strong>العمر:</strong> {c.age} سنة
                           </div>
                         )}
+                        {c.gender && (
+                          <div style={{ marginBottom: "4px" }}>
+                            <strong>الجنس:</strong>{" "}
+                            {c.gender === "male" ? "ذكر" : "أنثى"}
+                          </div>
+                        )}
+                        {c.province && (
+                          <div style={{ marginBottom: "4px" }}>
+                            <strong>السكن:</strong> {c.province}
+                          </div>
+                        )}
                         <div style={{ marginBottom: "4px" }}>
                           <strong>الموقع:</strong>{" "}
                           {c.currentPillar || "غير محدد"}
@@ -647,6 +704,79 @@ export default function LiveMap() {
                           <strong>رقم الحالة:</strong>{" "}
                           <span dir="ltr">{c.caseNumber}</span>
                         </div>
+                        <div style={{ marginBottom: "4px" }}>
+                          <strong>مسجّل بواسطة:</strong>{" "}
+                          {c.reportedByName || c.reportedBy}
+                        </div>
+                      </div>
+
+                      {c.description && (
+                        <p
+                          style={{
+                            fontSize: "11px",
+                            color: "#888",
+                            margin: "0 0 8px 0",
+                            lineHeight: "1.5",
+                          }}
+                        >
+                          {c.description}
+                        </p>
+                      )}
+
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: "6px",
+                          marginTop: "4px",
+                        }}
+                      >
+                        <button
+                          onClick={() => navigate(`/admin/cases/${c.id}`)}
+                          style={{
+                            flex: 1,
+                            padding: "8px 10px",
+                            borderRadius: "8px",
+                            border: "none",
+                            background:
+                              "linear-gradient(135deg, #E5C158 0%, #C9A227 100%)",
+                            color: "#0A1420",
+                            fontWeight: "800",
+                            fontSize: "11px",
+                            cursor: "pointer",
+                            fontFamily:
+                              "'IBM Plex Sans Arabic', sans-serif",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: "4px",
+                          }}
+                        >
+                          <Eye size={13} />
+                          التفاصيل
+                        </button>
+                        <button
+                          onClick={() => handleHideCase(c.id, c.caseNumber)}
+                          style={{
+                            flex: 1,
+                            padding: "8px 10px",
+                            borderRadius: "8px",
+                            border: "2px solid #DC2626",
+                            background: "rgba(220, 38, 38, 0.1)",
+                            color: "#DC2626",
+                            fontWeight: "800",
+                            fontSize: "11px",
+                            cursor: "pointer",
+                            fontFamily:
+                              "'IBM Plex Sans Arabic', sans-serif",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: "4px",
+                          }}
+                        >
+                          <Trash2 size={13} />
+                          حذف الإشارة
+                        </button>
                       </div>
                     </div>
                   </Popup>
@@ -780,7 +910,7 @@ export default function LiveMap() {
             <LegendItem color="#3B82F6" label="🟢 مفرزة ١ (1218)" />
             <LegendItem color="#F59E0B" label="🟢 مفرزة ٢ (1081)" />
             <LegendItem color="#8B5CF6" label="🟢 مفرزة ٣ (1076)" />
-            <LegendItem color="#F59E0B" label="👤 عنصر ميداني (برتقالي)" />
+            <LegendItem color="#F59E0B" label="👤 عنصر ميداني متصل" />
             <LegendItem color="#DC2626" label="🔴 حالة فقدان" />
             <LegendItem color="#10B981" label="🟢 حالة عثور" />
             <LegendItem color="#00BFFF" label="🛣️ طريق ياحسين (المسار)" />

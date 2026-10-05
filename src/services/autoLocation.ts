@@ -1,20 +1,16 @@
 import { queueUserStatus } from "../offline/sync";
 import { saveLocationLocal } from "../offline/db";
 
-const LOCATION_INTERVAL_MS = 5 * 60 * 1000; // 5 دقائق
+const LOCATION_INTERVAL_MS = 5 * 60 * 1000;
 
 let intervalId: number | null = null;
 let currentAgentCode: string | null = null;
 let lastPillar: number | undefined = undefined;
 
-/**
- * بدء إرسال الموقع التلقائي
- */
 export function startAutoLocation(
   agentCode: string,
   pillar?: number
 ): void {
-  // إذا كان يعمل بالفعل، توقف أولاً
   stopAutoLocation();
 
   currentAgentCode = agentCode;
@@ -22,18 +18,13 @@ export function startAutoLocation(
 
   console.log(`📍 بدء إرسال الموقع التلقائي كل 5 دقائق للعنصر ${agentCode}`);
 
-  // إرسال فوري عند البدء
   sendLocationNow();
 
-  // ثم كل 5 دقائق
   intervalId = window.setInterval(() => {
     sendLocationNow();
   }, LOCATION_INTERVAL_MS);
 }
 
-/**
- * إيقاف إرسال الموقع
- */
 export function stopAutoLocation(): void {
   if (intervalId !== null) {
     clearInterval(intervalId);
@@ -44,16 +35,10 @@ export function stopAutoLocation(): void {
   lastPillar = undefined;
 }
 
-/**
- * تحديث رقم العمود
- */
 export function updateAutoLocationPillar(pillar: number): void {
   lastPillar = pillar;
 }
 
-/**
- * إرسال الموقع مرة واحدة
- */
 export async function sendLocationNow(
   onSuccess?: (lat: number, lng: number) => void
 ): Promise<void> {
@@ -75,10 +60,8 @@ export async function sendLocationNow(
         };
 
         try {
-          // حفظ محلي
           await saveLocationLocal(currentAgentCode!, location);
 
-          // مزامنة مع Firebase
           await queueUserStatus(currentAgentCode!, "online", location);
 
           console.log(
@@ -106,9 +89,6 @@ export async function sendLocationNow(
   });
 }
 
-/**
- * الحصول على إحداثيات حالياً (بدون إرسال)
- */
 export async function getCurrentCoords(): Promise<{
   lat: number;
   lng: number;
@@ -128,9 +108,6 @@ export async function getCurrentCoords(): Promise<{
   });
 }
 
-/**
- * هل التتبع نشط؟
- */
 export function isAutoLocationActive(): boolean {
   return intervalId !== null;
 }

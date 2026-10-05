@@ -24,11 +24,11 @@ export type BelongingType =
   | "clothes"
   | "other";
 
-// ⚡ جديد: عنصر واحد من المفقودات
+// ⚡ عنصر واحد من المفقودات
 export interface BelongingItem {
   id: string;
   type: BelongingType;
-  description: string; // وصف مختصر
+  description: string;
 }
 
 // ═══════════════════════════════════════════
@@ -140,7 +140,7 @@ export interface Case {
   ownerName?: string;
   ownerPhone?: string;
 
-  // ⚡ جديد: قائمة الأشياء المفقودة (متعددة)
+  // ⚡ قائمة الأشياء المفقودة (متعددة)
   belongings?: BelongingItem[];
 
   // للتوافق (قديم — يُستخدم لحساب الأبعاد)
@@ -162,6 +162,9 @@ export interface Case {
   matchedWith?: string;
   delivery?: DeliveryInfo;
   updatedAt: number;
+
+  // ⚡ جديد: إخفاء إشارة الحالة من الخريطة فقط
+  hiddenOnMap?: boolean;
 }
 
 // ═══════════════════════════════════════════

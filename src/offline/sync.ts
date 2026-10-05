@@ -143,11 +143,31 @@ export async function queueUserStatus(
   status: "online" | "offline",
   location?: AgentLocation
 ): Promise<void> {
+  // ⚡ تنظيف location من undefined
+  let cleanLocation: AgentLocation | undefined = undefined;
+  if (location) {
+    cleanLocation = {
+      lat: location.lat,
+      lng: location.lng,
+      at: location.at,
+    };
+    if (location.pillar !== undefined && location.pillar !== null) {
+      cleanLocation.pillar = location.pillar;
+    }
+    if (location.note !== undefined && location.note !== null && location.note !== "") {
+      cleanLocation.note = location.note;
+    }
+  }
+
   await addToSyncQueue({
     action: "update",
     collection: "users",
     docId: code,
-    data: { status, lastLocation: location, lastSeenAt: Date.now() },
+    data: {
+      status,
+      lastLocation: cleanLocation,
+      lastSeenAt: Date.now(),
+    },
     timestamp: Date.now(),
   });
   await updatePendingCount();
@@ -224,20 +244,18 @@ async function processSyncItem(item: SyncQueueItem): Promise<boolean> {
         return await syncUserItem(item);
       default:
         console.warn(`⚠️ نوع غير معروف: ${item.collection}`);
-        return true; // نتجاهله
+        return true;
     }
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : String(err);
     console.error(`❌ فشل مزامنة ${item.collection}/${item.docId}:`, errorMsg);
 
-    // زيادة عدد المحاولات
     const updatedItem: SyncQueueItem = {
       ...item,
       retries: (item.retries || 0) + 1,
       lastError: errorMsg,
     };
 
-    // إذا تجاوز الحد، احذفه
     if (updatedItem.retries >= MAX_RETRIES) {
       console.error(
         `🗑️ حذف عنصر من الطابور بعد ${MAX_RETRIES} محاولات:`,
@@ -312,7 +330,7 @@ export function stopAutoSync(): void {
 export async function initSync(): Promise<void> {
   initNetworkMonitor();
   await updatePendingCount();
-  startAutoSync(30000); // كل 30 ثانية
+  startAutoSync(30000);
 
   if (isOnline) {
     syncPending().catch(console.error);
