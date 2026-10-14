@@ -18,6 +18,7 @@ import AdminCaseDetail from "./pages/admin/AdminCaseDetail";
 import AddCase from "./pages/admin/AddCase";
 import LiveMap from "./pages/admin/LiveMap";
 import Settings from "./pages/admin/Settings";
+import RouteRecorder from "./pages/admin/RouteRecorder";
 import { useAuth } from "./hooks/useAuth";
 import { useTheme } from "./hooks/useTheme";
 import { initSync } from "./offline/sync";
@@ -202,6 +203,16 @@ function App() {
           element={
             user && role === "admin" ? (
               <LiveMap />
+            ) : (
+              <Navigate to="/login" replace />
+            )
+          }
+        />
+        <Route
+          path="/admin/route-recorder"
+          element={
+            user && role === "admin" ? (
+              <RouteRecorder />
             ) : (
               <Navigate to="/login" replace />
             )

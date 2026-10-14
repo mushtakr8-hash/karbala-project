@@ -14,6 +14,7 @@ import {
   Sun,
   Moon,
   ChevronLeft,
+  Route,
 } from "lucide-react";
 
 const C = {
@@ -144,6 +145,11 @@ export default function AdminLayout({
       path: "/admin/map",
       icon: Map,
       label: "الخريطة",
+    },
+    {
+      path: "/admin/route-recorder",
+      icon: Route,
+      label: "مسجّل المسار",
     },
     {
       path: "/admin/settings",

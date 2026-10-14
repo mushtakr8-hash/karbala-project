@@ -99,6 +99,12 @@ export function BelongingIcon({
   }
 }
 
+// ⚡ دالة آمنة لتحويل أي قيمة لـ string
+function safeStr(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  return String(value);
+}
+
 export default function CasesManagement() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -162,14 +168,21 @@ export default function CasesManagement() {
 
     if (query.trim()) {
       const q = query.trim().toLowerCase();
-      result = result.filter(
-        (c) =>
-          (c.fullName || "").toLowerCase().includes(q) ||
-          (c.ownerName || "").toLowerCase().includes(q) ||
-          c.caseNumber.toLowerCase().includes(q) ||
-          (c.province || "").toLowerCase().includes(q) ||
-          (c.currentPillar || "").toLowerCase().includes(q)
-      );
+      result = result.filter((c) => {
+        const fullName = safeStr(c.fullName).toLowerCase();
+        const ownerName = safeStr(c.ownerName).toLowerCase();
+        const caseNumber = safeStr(c.caseNumber).toLowerCase();
+        const province = safeStr(c.province).toLowerCase();
+        const currentPillar = safeStr(c.currentPillar).toLowerCase();
+
+        return (
+          fullName.includes(q) ||
+          ownerName.includes(q) ||
+          caseNumber.includes(q) ||
+          province.includes(q) ||
+          currentPillar.includes(q)
+        );
+      });
     }
 
     return result.sort((a, b) => b.reportedAt - a.reportedAt);
@@ -261,7 +274,6 @@ export default function CasesManagement() {
         </p>
       </div>
 
-      {/* البحث والفلاتر */}
       <div
         style={{
           backgroundColor: C.bgCard,
@@ -381,10 +393,6 @@ export default function CasesManagement() {
   );
 }
 
-// ═══════════════════════════════════════════
-// بطاقة الحالة
-// ═══════════════════════════════════════════
-
 function CaseCard({
   caseData,
   reporterName,
@@ -406,12 +414,10 @@ function CaseCard({
     ? AlertCircle
     : CheckCircle2;
 
-  // ⚡ العنوان الرئيسي
   const primaryTitle = isBelonging
     ? BELONGING_LABELS[caseData.belongingType || "other"]
     : caseData.fullName || "بدون اسم";
 
-  // ⚡ العنوان الفرعي
   const secondaryLine = isBelonging
     ? caseData.ownerName
       ? `صاحب الشيء: ${caseData.ownerName}`
@@ -423,9 +429,7 @@ function CaseCard({
       onClick={onClick}
       style={{
         backgroundColor: C.bgCard,
-        border: `2px solid ${
-          isBelonging ? `${C.info}40` : C.border
-        }`,
+        border: `2px solid ${isBelonging ? `${C.info}40` : C.border}`,
         borderRadius: "12px",
         padding: "1rem",
         cursor: "pointer",
@@ -449,7 +453,6 @@ function CaseCard({
           marginBottom: "0.75rem",
         }}
       >
-        {/* الأيقونة */}
         <div
           style={{
             width: "46px",
@@ -476,7 +479,6 @@ function CaseCard({
         </div>
 
         <div style={{ flex: 1, minWidth: 0 }}>
-          {/* العنوان الرئيسي */}
           <h3
             style={{
               fontSize: "1rem",
@@ -492,7 +494,6 @@ function CaseCard({
             {primaryTitle}
           </h3>
 
-          {/* السطر الثاني */}
           {secondaryLine && (
             <p
               style={{
@@ -510,7 +511,6 @@ function CaseCard({
             </p>
           )}
 
-          {/* الشارات */}
           <div
             style={{
               display: "flex",
@@ -571,7 +571,6 @@ function CaseCard({
         <ChevronLeft size={18} style={{ color: C.textMuted }} />
       </div>
 
-      {/* التفاصيل السفلية */}
       <div
         style={{
           display: "grid",
@@ -614,7 +613,6 @@ function CaseCard({
         </span>
       </div>
 
-      {/* التذييل */}
       <div
         style={{
           display: "flex",

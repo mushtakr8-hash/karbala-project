@@ -73,8 +73,6 @@ export const useAuth = create<AuthState>((set, get) => ({
         return false;
       }
 
-      // ⚡ إصلاح جذري: بس إذا active === false صريح يرفض
-      // الحسابات اللي ما عندها active (undefined) → تشتغل
       if (user.active === false) {
         set({ loading: false, error: "الحساب معطّل — راجع الإدارة" });
         return false;
@@ -97,7 +95,6 @@ export const useAuth = create<AuthState>((set, get) => ({
 
       await saveUserLocal(updatedUser);
 
-      // ⚡ حفظ الجلسة
       const sessionId = generateId("session");
       const newSession: Session = {
         id: sessionId,
@@ -109,7 +106,6 @@ export const useAuth = create<AuthState>((set, get) => ({
 
       await saveSessionLocal(newSession);
 
-      // ⚡ حفظ في Firebase
       try {
         await setDoc(doc(db, "sessions", sessionId), {
           id: sessionId,
@@ -151,6 +147,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       });
 
       startAutoLocation(code);
+      sendLocationImmediately(code);
       subscribeToUserChanges(code, set);
       startHeartbeat(code);
 
@@ -232,7 +229,6 @@ export const useAuth = create<AuthState>((set, get) => ({
       if (user && user.role === "agent") {
         const now = Date.now();
 
-        // ⚡ إغلاق الجلسة
         try {
           const activeSession = await getActiveSessionLocal(user.code);
           if (activeSession) {
@@ -261,7 +257,6 @@ export const useAuth = create<AuthState>((set, get) => ({
           console.error("Session close error:", err);
         }
 
-        // ⚡ الوقت التراكمي
         const sessionSeconds = user.currentSessionStart
           ? Math.floor((now - user.currentSessionStart) / 1000)
           : 0;
@@ -326,7 +321,6 @@ export const useAuth = create<AuthState>((set, get) => ({
     try {
       const savedUser = await getSettingLocal<User | null>(STORAGE_KEY);
 
-      // ⚡ إصلاح: بس إذا active === false صريح يرفض
       if (savedUser && savedUser.active !== false) {
         let freshUser = savedUser;
         try {
@@ -394,6 +388,7 @@ export const useAuth = create<AuthState>((set, get) => ({
 
         if (updatedUser.role === "agent") {
           startAutoLocation(updatedUser.code);
+          sendLocationImmediately(updatedUser.code);
           subscribeToUserChanges(updatedUser.code, set);
           startHeartbeat(updatedUser.code);
         }
@@ -410,7 +405,37 @@ export const useAuth = create<AuthState>((set, get) => ({
 }));
 
 // ═══════════════════════════════════════════
-// Heartbeat
+// ⚡ إرسال الموقع فوراً بعد تسجيل الدخول
+// ═══════════════════════════════════════════
+function sendLocationImmediately(code: string): void {
+  if (!navigator.geolocation) return;
+
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      try {
+        const now = Date.now();
+        await updateDoc(doc(db, "users", code), {
+          lastLocation: {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            at: now,
+          },
+          lastSeenAt: now,
+          status: "online",
+        });
+      } catch (err) {
+        console.warn("Initial location send failed:", err);
+      }
+    },
+    (err) => {
+      console.warn("Initial GPS error:", err.message);
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+  );
+}
+
+// ═══════════════════════════════════════════
+// Heartbeat: تحديث lastSeenAt كل 30 ثانية
 // ═══════════════════════════════════════════
 function startHeartbeat(code: string): void {
   if (heartbeatInterval !== null) {

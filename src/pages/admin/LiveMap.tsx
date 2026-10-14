@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
 import {
@@ -21,6 +21,7 @@ import {
   Polyline,
   CircleMarker,
   Tooltip,
+  useMap,
 } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -40,30 +41,100 @@ import {
   Minimize2,
   Trash2,
   Eye,
+  Satellite,
+  Mountain,
+  Map as MapPlan,
+  LocateFixed,
 } from "lucide-react";
-
-// ═══════════════════════════════════════════
-// 🎨 الألوان
-// ═══════════════════════════════════════════
 
 const ROUTE_COLOR = "#00BFFF";
 const ROUTE_SHADOW = "rgba(0, 191, 255, 0.3)";
 
+const ONLINE_TIMEOUT_MS = 2 * 60 * 1000;
+
 // ═══════════════════════════════════════════
-// 🕐 حساب المتصلين
+// 🗺️ طبقات الخريطة
 // ═══════════════════════════════════════════
 
-const ONLINE_TIMEOUT_MS = 2 * 60 * 1000;
+type MapLayerType = "satellite" | "streets" | "terrain" | "hybrid";
+
+const MAP_LAYERS: Record<
+  MapLayerType,
+  { name: string; url: string; attribution: string; icon: React.ReactNode }
+> = {
+  hybrid: {
+    name: "قمر + طرق",
+    url: "https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}",
+    attribution: "&copy; Google Maps",
+    icon: <Layers size={16} />,
+  },
+  satellite: {
+    name: "قمر صناعي",
+    url: "https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}",
+    attribution: "&copy; Google Maps",
+    icon: <Satellite size={16} />,
+  },
+  streets: {
+    name: "تخطيط",
+    url: "https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
+    attribution: "&copy; Google Maps",
+    icon: <MapPlan size={16} />,
+  },
+  terrain: {
+    name: "تضاريس",
+    url: "https://mt1.google.com/vt/lyrs=p&x={x}&y={y}&z={z}",
+    attribution: "&copy; Google Maps",
+    icon: <Mountain size={16} />,
+  },
+};
+
+// ═══════════════════════════════════════════
+// 🎯 أيقونة موقع المستخدم
+// ═══════════════════════════════════════════
+
+function getUserLocationIcon(): L.DivIcon {
+  return L.divIcon({
+    className: "user-location-marker",
+    html: `
+      <div style="position: relative; width: 40px; height: 40px;">
+        <div style="
+          position: absolute;
+          inset: 0;
+          border-radius: 50%;
+          background: rgba(59, 130, 246, 0.3);
+          animation: pulse 1.5s ease-out infinite;
+        "></div>
+        <div style="
+          position: absolute;
+          top: 50%;
+          left: 50%;
+          transform: translate(-50%, -50%);
+          width: 18px;
+          height: 18px;
+          background: #3B82F6;
+          border: 3px solid white;
+          border-radius: 50%;
+          box-shadow: 0 2px 8px rgba(59, 130, 246, 0.6), 0 0 12px rgba(59, 130, 246, 0.8);
+        "></div>
+      </div>
+      <style>
+        @keyframes pulse {
+          0% { transform: scale(1); opacity: 0.7; }
+          100% { transform: scale(2.5); opacity: 0; }
+        }
+      </style>
+    `,
+    iconSize: [40, 40],
+    iconAnchor: [20, 20],
+    popupAnchor: [0, -20],
+  });
+}
 
 function isAgentOnline(user: User): boolean {
   if (user.status !== "online") return false;
   if (!user.lastSeenAt) return false;
   return Date.now() - user.lastSeenAt < ONLINE_TIMEOUT_MS;
 }
-
-// ═══════════════════════════════════════════
-// 🎨 أيقونة العنصر
-// ═══════════════════════════════════════════
 
 function getAgentIcon(user: User, isOnline: boolean): L.DivIcon {
   const color = "#F59E0B";
@@ -109,10 +180,6 @@ function getAgentIcon(user: User, isOnline: boolean): L.DivIcon {
   });
 }
 
-// ═══════════════════════════════════════════
-// 🎨 أيقونة المفرزة
-// ═══════════════════════════════════════════
-
 function getStationIcon(station: (typeof STATIONS)[0]): L.DivIcon {
   const isCentral = station.type === "central";
 
@@ -151,8 +218,22 @@ function getStationIcon(station: (typeof STATIONS)[0]): L.DivIcon {
 }
 
 // ═══════════════════════════════════════════
-// الألوان العامة
+// 🎛️ مكوّن مساعد: التحكم بالخريطة من داخل MapContainer
 // ═══════════════════════════════════════════
+
+function MapController({
+  onReady,
+}: {
+  onReady: (map: L.Map) => void;
+}) {
+  const map = useMap();
+
+  useEffect(() => {
+    onReady(map);
+  }, [map, onReady]);
+
+  return null;
+}
 
 const C = {
   bgCard: "var(--bg-card)",
@@ -170,10 +251,6 @@ const C = {
   warning: "var(--warning)",
 };
 
-// ═══════════════════════════════════════════
-// المكوّن الرئيسي
-// ═══════════════════════════════════════════
-
 export default function LiveMap() {
   const navigate = useNavigate();
 
@@ -184,8 +261,21 @@ export default function LiveMap() {
   const [showCases, setShowCases] = useState(true);
   const [showPillars, setShowPillars] = useState(false);
 
+  const [mapLayer, setMapLayer] = useState<MapLayerType>("hybrid");
+  const [showLayerMenu, setShowLayerMenu] = useState(false);
+
   const [refreshKey, setRefreshKey] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // ⚡ حالة موقع المستخدم
+  const [userLocation, setUserLocation] = useState<{
+    lat: number;
+    lng: number;
+  } | null>(null);
+  const [locating, setLocating] = useState(false);
+
+  // ⚡ مرجع للخريطة
+  const mapRef = useRef<L.Map | null>(null);
 
   const allPillars = useMemo(() => calculateAllPillars(), []);
 
@@ -213,7 +303,6 @@ export default function LiveMap() {
     );
   }, [onlineAgents]);
 
-  // ⚡ الحالات النشطة — نستثني المسلّمة + المخفية من الخريطة
   const activeCases = useMemo(() => {
     return cases.filter(
       (c) =>
@@ -239,7 +328,6 @@ export default function LiveMap() {
     };
   }, [agents, onlineAgents, activeCases]);
 
-  // ⚡ زر "الكل"
   const handleAllToggle = () => {
     const allVisible = showAgents && showCases;
     if (allVisible) {
@@ -253,7 +341,6 @@ export default function LiveMap() {
 
   const allVisible = showAgents && showCases;
 
-  // ⚡ حذف إشارة الحالة من الخريطة
   const handleHideCase = async (caseId: string, caseNumber: string) => {
     if (!confirm(`إخفاء إشارة الحالة ${caseNumber} من الخريطة؟`)) return;
 
@@ -261,7 +348,6 @@ export default function LiveMap() {
       const success = await updateCase(caseId, { hiddenOnMap: true });
       if (!success) throw new Error("فشل التحديث");
 
-      // تحديث محلي
       const target = cases.find((c) => c.id === caseId);
       if (target) {
         const updated: Case = { ...target, hiddenOnMap: true };
@@ -277,6 +363,51 @@ export default function LiveMap() {
       toast.error("فشل الإخفاء");
     }
   };
+
+  // ⚡ زر "موقعي" — نجيب موقعنا ونروح له
+  const handleLocateMe = () => {
+    if (!navigator.geolocation) {
+      toast.error("جهازك لا يدعم GPS");
+      return;
+    }
+
+    setLocating(true);
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const loc = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+        };
+        setUserLocation(loc);
+        setLocating(false);
+
+        // نروح على الموقع
+        if (mapRef.current) {
+          mapRef.current.flyTo([loc.lat, loc.lng], 17, {
+            duration: 1.5,
+          });
+        }
+
+        toast.success("تم تحديد موقعك");
+      },
+      (err) => {
+        setLocating(false);
+        if (err.code === err.PERMISSION_DENIED) {
+          toast.error("⚠ إذن الموقع مرفوض");
+        } else {
+          toast.error("فشل تحديد الموقع");
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0,
+      }
+    );
+  };
+
+  const currentLayer = MAP_LAYERS[mapLayer];
 
   return (
     <AdminLayout>
@@ -439,17 +570,22 @@ export default function LiveMap() {
         }}
       >
         <MapContainer
-          key={refreshKey}
+          key={`${refreshKey}-${mapLayer}`}
           center={mapCenter}
-          zoom={14}
-          maxZoom={19}
+          zoom={15}
+          maxZoom={22}
           style={{ height: "100%", width: "100%" }}
           scrollWheelZoom={true}
         >
+          <MapController onReady={(map) => (mapRef.current = map)} />
+
+          {/* 🗺️ الطبقة الحالية */}
           <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            maxZoom={19}
+            key={mapLayer}
+            attribution={currentLayer.attribution}
+            url={currentLayer.url}
+            maxZoom={22}
+            maxNativeZoom={22}
           />
 
           <Polyline
@@ -629,6 +765,40 @@ export default function LiveMap() {
               </Marker>
             ))}
 
+          {/* ⚡ علامة موقع المستخدم */}
+          {userLocation && (
+            <Marker
+              position={[userLocation.lat, userLocation.lng]}
+              icon={getUserLocationIcon()}
+            >
+              <Popup>
+                <div
+                  style={{
+                    fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+                    direction: "rtl",
+                    textAlign: "center",
+                    minWidth: "150px",
+                  }}
+                >
+                  <strong style={{ color: "#3B82F6" }}>
+                    📍 موقعك الحالي
+                  </strong>
+                  <div
+                    style={{
+                      fontSize: "11px",
+                      color: "#666",
+                      marginTop: "4px",
+                      direction: "ltr",
+                    }}
+                  >
+                    {userLocation.lat.toFixed(5)},{" "}
+                    {userLocation.lng.toFixed(5)}
+                  </div>
+                </div>
+              </Popup>
+            </Marker>
+          )}
+
           {showCases &&
             activeCases.map((c) => {
               const isLost = c.type === "lost";
@@ -785,6 +955,134 @@ export default function LiveMap() {
             })}
         </MapContainer>
 
+        {/* ⚡ زر تبديل الطبقات */}
+        <div
+          style={{
+            position: "absolute",
+            top: "1rem",
+            right: "1rem",
+            zIndex: 1000,
+          }}
+        >
+          <button
+            onClick={() => setShowLayerMenu(!showLayerMenu)}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.4rem",
+              padding: "0.6rem 0.85rem",
+              borderRadius: "10px",
+              border: `2px solid ${C.gold}`,
+              backgroundColor: C.bgCard,
+              color: C.gold,
+              cursor: "pointer",
+              fontWeight: "800",
+              fontSize: "0.78rem",
+              boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
+              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+            }}
+          >
+            {currentLayer.icon}
+            {currentLayer.name}
+          </button>
+
+          {showLayerMenu && (
+            <div
+              style={{
+                position: "absolute",
+                top: "calc(100% + 0.5rem)",
+                right: 0,
+                backgroundColor: C.bgCard,
+                border: `2px solid ${C.border}`,
+                borderRadius: "12px",
+                padding: "0.4rem",
+                minWidth: "180px",
+                boxShadow: "0 8px 24px rgba(0,0,0,0.5)",
+              }}
+            >
+              {(Object.keys(MAP_LAYERS) as MapLayerType[]).map((key) => {
+                const layer = MAP_LAYERS[key];
+                const active = mapLayer === key;
+                return (
+                  <button
+                    key={key}
+                    onClick={() => {
+                      setMapLayer(key);
+                      setShowLayerMenu(false);
+                    }}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "0.5rem",
+                      width: "100%",
+                      padding: "0.6rem 0.75rem",
+                      borderRadius: "8px",
+                      border: active
+                        ? `2px solid ${C.gold}`
+                        : "2px solid transparent",
+                      backgroundColor: active
+                        ? "rgba(201, 162, 39, 0.15)"
+                        : "transparent",
+                      color: active ? C.gold : C.textPrimary,
+                      cursor: "pointer",
+                      fontSize: "0.8rem",
+                      fontWeight: "700",
+                      fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+                      textAlign: "right",
+                    }}
+                  >
+                    <span style={{ color: active ? C.gold : C.textMuted }}>
+                      {layer.icon}
+                    </span>
+                    {layer.name}
+                    {active && (
+                      <CheckCircle2
+                        size={14}
+                        style={{ marginRight: "auto", color: C.gold }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* ⚡ زر موقعي — تحديد موقع المستخدم */}
+        <button
+          onClick={handleLocateMe}
+          disabled={locating}
+          style={{
+            position: "absolute",
+            top: "4.5rem",
+            right: "1rem",
+            zIndex: 1000,
+            width: "44px",
+            height: "44px",
+            borderRadius: "10px",
+            border: `2px solid ${userLocation ? C.success : C.gold}`,
+            backgroundColor: userLocation
+              ? "rgba(16, 185, 129, 0.15)"
+              : C.bgCard,
+            color: userLocation ? C.success : C.gold,
+            cursor: locating ? "wait" : "pointer",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
+            transition: "all 0.2s",
+          }}
+          title="اذهب لموقعي"
+        >
+          <LocateFixed
+            size={20}
+            style={{
+              animation: locating ? "spin 1s linear infinite" : "none",
+            }}
+          />
+        </button>
+
+        {/* زر Fullscreen */}
         <button
           onClick={() => setIsFullscreen(!isFullscreen)}
           style={{
@@ -810,6 +1108,7 @@ export default function LiveMap() {
           {isFullscreen ? <Minimize2 size={20} /> : <Maximize2 size={20} />}
         </button>
 
+        {/* أزرار التكبير */}
         <div
           style={{
             position: "absolute",
@@ -911,19 +1210,23 @@ export default function LiveMap() {
             <LegendItem color="#F59E0B" label="🟢 مفرزة ٢ (1081)" />
             <LegendItem color="#8B5CF6" label="🟢 مفرزة ٣ (1076)" />
             <LegendItem color="#F59E0B" label="👤 عنصر ميداني متصل" />
+            <LegendItem color="#3B82F6" label="📍 موقعك الحالي" />
             <LegendItem color="#DC2626" label="🔴 حالة فقدان" />
             <LegendItem color="#10B981" label="🟢 حالة عثور" />
             <LegendItem color="#00BFFF" label="🛣️ طريق ياحسين (المسار)" />
           </div>
         </div>
       )}
+
+      <style>{`
+        @keyframes spin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
+        }
+      `}</style>
     </AdminLayout>
   );
 }
-
-// ═══════════════════════════════════════════
-// مكونات مساعدة
-// ═══════════════════════════════════════════
 
 function MiniStat({
   icon,
