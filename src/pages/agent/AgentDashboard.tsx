@@ -7,9 +7,10 @@ import {
   MapPin,
   ClipboardList,
   ChevronLeft,
-  User,
   BookOpen,
+  Clock,
 } from "lucide-react";
+import { useState, useEffect } from "react";
 
 const C = {
   bgCard: "var(--bg-card)",
@@ -19,15 +20,31 @@ const C = {
   textSecondary: "var(--text-secondary)",
   textMuted: "var(--text-muted)",
   border: "var(--border)",
+  borderLight: "var(--border-light)",
   success: "var(--success)",
   danger: "var(--danger)",
   info: "var(--info)",
   warning: "var(--warning)",
 };
 
+const ONLINE_TIMEOUT_MS = 2 * 60 * 1000;
+
+function secondsToHMS(totalSeconds: number) {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return { hours, minutes, seconds };
+}
+
 export default function AgentDashboard() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(interval);
+  }, []);
 
   const menuItems = [
     {
@@ -67,17 +84,33 @@ export default function AgentDashboard() {
     },
   ];
 
+  const isOnline =
+    user?.status === "online" &&
+    user?.lastSeenAt &&
+    Date.now() - user.lastSeenAt < ONLINE_TIMEOUT_MS;
+
+  const liveSeconds = (() => {
+    const accumulated = user?.accumulatedSeconds || 0;
+    if (!isOnline || !user?.currentSessionStart) {
+      return accumulated;
+    }
+    const current = Math.floor((Date.now() - user.currentSessionStart) / 1000);
+    return accumulated + current;
+  })();
+
+  const { hours, minutes, seconds } = secondsToHMS(liveSeconds);
+
   return (
     <AgentLayout>
-      {/* بطاقة الترحيب */}
       <div
         style={{
           backgroundColor: C.bgCard,
-          border: `2px solid ${C.border}`,
+          border: `2px solid ${isOnline ? "#10B981" : C.border}`,
           borderRadius: "12px",
           padding: "1.15rem",
           marginBottom: "1.15rem",
-          transition: "background-color 0.3s ease, border-color 0.3s ease",
+          boxShadow: isOnline ? "0 0 16px rgba(16, 185, 129, 0.15)" : "none",
+          transition: "all 0.3s ease",
         }}
       >
         <div
@@ -93,15 +126,17 @@ export default function AgentDashboard() {
               width: "50px",
               height: "50px",
               borderRadius: "12px",
-              backgroundColor: "rgba(201, 162, 39, 0.15)",
-              border: `2px solid ${C.border}`,
+              backgroundColor: isOnline
+                ? "rgba(16, 185, 129, 0.15)"
+                : "rgba(201, 162, 39, 0.15)",
+              border: `2px solid ${isOnline ? "#10B981" : C.border}`,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              color: C.gold,
+              fontSize: "1.5rem",
             }}
           >
-            <User size={26} />
+            {isOnline ? "😀" : "👤"}
           </div>
           <div style={{ flex: 1 }}>
             <p
@@ -134,6 +169,57 @@ export default function AgentDashboard() {
             margin: "0.85rem 0",
           }}
         />
+
+        <div
+          style={{
+            backgroundColor: isOnline
+              ? "rgba(16, 185, 129, 0.08)"
+              : "rgba(201, 162, 39, 0.05)",
+            border: `1px solid ${
+              isOnline ? "rgba(16, 185, 129, 0.3)" : C.borderLight
+            }`,
+            borderRadius: "10px",
+            padding: "0.85rem",
+            marginBottom: "0.85rem",
+            textAlign: "center",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "0.35rem",
+              marginBottom: "0.25rem",
+            }}
+          >
+            <Clock size={14} style={{ color: isOnline ? C.success : C.gold }} />
+            <span
+              style={{
+                fontSize: "0.7rem",
+                color: C.textMuted,
+                fontWeight: "700",
+              }}
+            >
+              الوقت التراكمي في الخدمة
+            </span>
+          </div>
+          <p
+            style={{
+              fontSize: "1.85rem",
+              fontWeight: "800",
+              color: isOnline ? C.success : C.textPrimary,
+              margin: 0,
+              fontFamily: "monospace",
+              letterSpacing: "0.05em",
+              direction: "ltr",
+            }}
+          >
+            {String(hours).padStart(2, "0")}:
+            {String(minutes).padStart(2, "0")}:
+            {String(seconds).padStart(2, "0")}
+          </p>
+        </div>
 
         <div
           style={{
@@ -192,7 +278,6 @@ export default function AgentDashboard() {
         </div>
       </div>
 
-      {/* قائمة الإجراءات */}
       <div
         style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}
       >
@@ -273,7 +358,6 @@ export default function AgentDashboard() {
         })}
       </div>
 
-      {/* ملاحظة */}
       <div
         style={{
           marginTop: "1.15rem",

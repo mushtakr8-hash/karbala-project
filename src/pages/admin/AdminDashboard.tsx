@@ -44,6 +44,9 @@ const C = {
   warning: "var(--warning)",
 };
 
+// ⚡ وقت المهلة للمتصل (دقيقتان)
+const ONLINE_TIMEOUT_MS = 2 * 60 * 1000;
+
 const BELONGING_LABELS: Record<BelongingType, string> = {
   mobile: "موبايل",
   bag: "حقيبة",
@@ -94,6 +97,13 @@ export default function AdminDashboard() {
   const [cases, setCases] = useState<Case[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
+  const [, setTick] = useState(0);
+
+  // ⚡ نبضة كل ثانية — لتحديث العدّاد الحي
+  useEffect(() => {
+    const interval = window.setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(interval);
+  }, []);
 
   useEffect(() => {
     const loadLocal = async () => {
@@ -107,15 +117,6 @@ export default function AdminDashboard() {
     loadLocal();
 
     const unsubCases = subscribeToCases((remote) => {
-      console.log("📊 Cases received:", remote.length);
-      const deliveredCount = remote.filter(
-        (c) => c.status === "delivered"
-      ).length;
-      console.log("📊 Delivered cases:", deliveredCount);
-      console.log(
-        "📊 Statuses:",
-        remote.map((c) => c.status)
-      );
       setCases(remote);
       setLoading(false);
     });
@@ -130,8 +131,27 @@ export default function AdminDashboard() {
     };
   }, []);
 
+  // ⚡ دالة: هل العنصر متصل الآن فعلاً؟
+  const isAgentOnline = (user: User): boolean => {
+    if (user.role !== "agent") return false;
+    if (user.status !== "online") return false;
+    if (!user.lastSeenAt) return false;
+    return Date.now() - user.lastSeenAt < ONLINE_TIMEOUT_MS;
+  };
+
+  // ⚡ دالة: حساب الوقت الحي
+  const getLiveSeconds = (user: User): number => {
+    const accumulated = user.accumulatedSeconds || 0;
+
+    if (!isAgentOnline(user) || !user.currentSessionStart) {
+      return accumulated;
+    }
+
+    const current = Math.floor((Date.now() - user.currentSessionStart) / 1000);
+    return accumulated + current;
+  };
+
   const stats = useMemo(() => {
-    // ⚡ فحص دقيق للحالات المسلمة
     const deliveredCases = cases.filter((c) => {
       const status = String(c.status || "").toLowerCase();
       return (
@@ -150,6 +170,10 @@ export default function AdminDashboard() {
     );
     const personCases = activeCases.filter((c) => c.category === "person");
 
+    // ⚡ نقاط حقيقية: نشط خلال آخر دقيقتين
+    const onlineAgents = users.filter((u) => isAgentOnline(u));
+    const allAgents = users.filter((u) => u.role === "agent");
+
     return {
       totalCases: cases.length,
       belongingActive: belongingCases.length,
@@ -158,14 +182,11 @@ export default function AdminDashboard() {
       foundActive: activeCases.filter((c) => c.type === "found").length,
       delivered: deliveredCases.length,
       urgent: activeCases.filter((c) => c.priority === "urgent").length,
-      totalAgents: users.filter((u) => u.role === "agent").length,
-      onlineAgents: users.filter(
-        (u) => u.role === "agent" && u.status === "online"
-      ).length,
-      offlineAgents: users.filter(
-        (u) => u.role === "agent" && u.status !== "online"
-      ).length,
+      totalAgents: allAgents.length,
+      onlineAgents: onlineAgents.length,
+      offlineAgents: allAgents.length - onlineAgents.length,
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cases, users]);
 
   const recentCases = useMemo(() => {
@@ -333,7 +354,9 @@ export default function AdminDashboard() {
           ) : recentCases.length === 0 ? (
             <EmptyState text="لا توجد حالات بعد" />
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+            <div
+              style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}
+            >
               {recentCases.map((c) => (
                 <RecentCaseRow
                   key={c.id}
@@ -355,7 +378,9 @@ export default function AdminDashboard() {
           ) : recentBelongings.length === 0 ? (
             <EmptyState text="لا توجد مفقودات بعد" />
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+            <div
+              style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}
+            >
               {recentBelongings.map((c) => (
                 <RecentCaseRow
                   key={c.id}
@@ -375,11 +400,15 @@ export default function AdminDashboard() {
           {recentAgents.length === 0 ? (
             <EmptyState text="لا يوجد عناصر بعد" />
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+            <div
+              style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}
+            >
               {recentAgents.map((u) => (
                 <RecentAgentRow
                   key={u.code}
                   user={u}
+                  liveSeconds={getLiveSeconds(u)}
+                  isOnline={isAgentOnline(u)}
                   onClick={() => navigate(`/admin/agents/${u.code}`)}
                 />
               ))}
@@ -683,11 +712,16 @@ function RecentCaseRow({
 function RecentAgentRow({
   user,
   onClick,
+  liveSeconds,
+  isOnline,
 }: {
   user: User;
   onClick: () => void;
+  liveSeconds: number;
+  isOnline: boolean;
 }) {
-  const isOnline = user.status === "online";
+  const { hours, minutes, seconds } = secondsToHMS(liveSeconds);
+
   return (
     <button
       onClick={onClick}
@@ -697,8 +731,12 @@ function RecentAgentRow({
         gap: "0.6rem",
         padding: "0.5rem",
         borderRadius: "8px",
-        backgroundColor: "rgba(201, 162, 39, 0.05)",
-        border: `1px solid ${C.border}`,
+        backgroundColor: isOnline
+          ? "rgba(16, 185, 129, 0.08)"
+          : "rgba(201, 162, 39, 0.05)",
+        border: isOnline
+          ? "1px solid rgba(16, 185, 129, 0.4)"
+          : `1px solid ${C.border}`,
         cursor: "pointer",
         width: "100%",
         textAlign: "right",
@@ -711,10 +749,10 @@ function RecentAgentRow({
           height: "32px",
           borderRadius: "8px",
           backgroundColor: isOnline
-            ? "rgba(16, 185, 129, 0.15)"
+            ? "rgba(16, 185, 129, 0.2)"
             : "rgba(100, 116, 139, 0.15)",
-          border: `1px solid ${
-            isOnline ? "rgba(16, 185, 129, 0.4)" : "rgba(100, 116, 139, 0.4)"
+          border: `2px solid ${
+            isOnline ? "#10B981" : "rgba(100, 116, 139, 0.4)"
           }`,
           display: "flex",
           alignItems: "center",
@@ -743,12 +781,16 @@ function RecentAgentRow({
         <p
           style={{
             fontSize: "0.65rem",
-            color: C.textMuted,
+            color: isOnline ? C.success : C.textMuted,
             margin: 0,
-            fontWeight: "600",
+            fontWeight: "800",
+            fontFamily: "monospace",
+            direction: "ltr",
           }}
         >
-          رمز: {user.code}
+          ⏱️ {String(hours).padStart(2, "0")}:
+          {String(minutes).padStart(2, "0")}:
+          {String(seconds).padStart(2, "0")}
         </p>
       </div>
       <span
@@ -759,15 +801,15 @@ function RecentAgentRow({
           padding: "0.15rem 0.5rem",
           borderRadius: "999px",
           backgroundColor: isOnline
-            ? "rgba(16, 185, 129, 0.15)"
+            ? "rgba(16, 185, 129, 0.2)"
             : "rgba(100, 116, 139, 0.15)",
           border: `1px solid ${
-            isOnline ? "rgba(16, 185, 129, 0.3)" : "rgba(100, 116, 139, 0.3)"
+            isOnline ? "rgba(16, 185, 129, 0.5)" : "rgba(100, 116, 139, 0.3)"
           }`,
           flexShrink: 0,
         }}
       >
-        {isOnline ? "متصل" : "غير متصل"}
+        {isOnline ? "🟢 متصل" : "⚪ غير متصل"}
       </span>
     </button>
   );
@@ -786,4 +828,15 @@ function getTimeAgo(timestamp: number): string {
   if (hours < 24) return `قبل ${hours} س`;
   if (days < 7) return `قبل ${days} ي`;
   return new Date(timestamp).toLocaleDateString("ar-IQ");
+}
+
+function secondsToHMS(totalSeconds: number): {
+  hours: number;
+  minutes: number;
+  seconds: number;
+} {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return { hours, minutes, seconds };
 }

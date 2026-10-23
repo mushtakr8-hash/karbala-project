@@ -2,7 +2,7 @@ import { type ReactNode } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import { useTheme } from "../../hooks/useTheme";
-import OnlineStatus from "../common/OnlineStatus";
+import NotificationBell from "../common/NotificationBell";
 import toast from "react-hot-toast";
 import {
   Home,
@@ -102,7 +102,6 @@ export default function AgentLayout({
     navigate("/login");
   };
 
-  // ⚡ 5 أزرار (إضافة السجل)
   const navItems = [
     { path: "/agent", icon: Home, label: "الرئيسية" },
     { path: "/agent/all-cases", icon: BookOpen, label: "السجل" },
@@ -124,7 +123,6 @@ export default function AgentLayout({
         transition: "background-color 0.3s ease",
       }}
     >
-      {/* Header */}
       <header
         style={{
           backgroundColor: C.bgSecondary,
@@ -263,6 +261,8 @@ export default function AgentLayout({
             <div
               style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}
             >
+              <NotificationBell />
+
               <button
                 onClick={toggleTheme}
                 style={{
@@ -281,8 +281,6 @@ export default function AgentLayout({
               >
                 {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
               </button>
-
-              <OnlineStatus />
 
               <button
                 onClick={handleLogout}

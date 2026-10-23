@@ -3,7 +3,16 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { useTheme } from "../hooks/useTheme";
 import toast from "react-hot-toast";
-import { UserCog, Shield, Lock, Phone, User, ArrowLeft, Sun, Moon, Navigation } from "lucide-react";
+import {
+  UserCog,
+  Shield,
+  Lock,
+  Phone,
+  User,
+  ArrowLeft,
+  Sun,
+  Moon,
+} from "lucide-react";
 
 type LoginMode = "agent" | "admin";
 
@@ -21,6 +30,7 @@ const C = {
   border: "var(--border)",
   success: "var(--success)",
   danger: "var(--danger)",
+  info: "var(--info)",
 };
 
 function CircularLogo({ src, alt }: { src: string; alt: string }) {
@@ -72,42 +82,6 @@ function CircularLogo({ src, alt }: { src: string; alt: string }) {
   );
 }
 
-function requestGPSPermission(): Promise<{ lat: number; lng: number }> {
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error("جهازك لا يدعم GPS"));
-      return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        resolve({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-        });
-      },
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          reject(
-            new Error(
-              "إذن الموقع مرفوض. افتح إعدادات Chrome ← Site Settings ← Location ← Allow، ثم أعد تحميل الصفحة"
-            )
-          );
-        } else if (err.code === err.POSITION_UNAVAILABLE) {
-          reject(new Error("GPS مغلق. شغّل GPS من إعدادات الجهاز وأعد المحاولة"));
-        } else {
-          reject(new Error("انتهت مهلة تحديد الموقع. جرّب مرة ثانية"));
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 0,
-      }
-    );
-  });
-}
-
 export default function Login() {
   const navigate = useNavigate();
   const { loginAgent, loginAdmin, user, loading, error, clearError } = useAuth();
@@ -117,7 +91,6 @@ export default function Login() {
   const [agentCode, setAgentCode] = useState("");
   const [agentPhone, setAgentPhone] = useState("");
   const [adminCode, setAdminCode] = useState("");
-  const [gpsLoading, setGpsLoading] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -139,18 +112,6 @@ export default function Login() {
       toast.error("أدخل الرمز ورقم الموبايل");
       return;
     }
-
-    setGpsLoading(true);
-    try {
-      await requestGPSPermission();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "فشل GPS";
-      toast.error(`⚠ ${msg}`, { duration: 8000 });
-      setGpsLoading(false);
-      return;
-    }
-    setGpsLoading(false);
-
     const success = await loginAgent(agentCode.trim(), agentPhone.trim());
     if (success) {
       toast.success("مرحباً بك");
@@ -183,6 +144,7 @@ export default function Login() {
         transition: "background-color 0.3s ease",
       }}
     >
+      {/* Header */}
       <header
         style={{
           backgroundColor: C.bgSecondary,
@@ -291,7 +253,6 @@ export default function Login() {
               fontWeight: "700",
               fontFamily: "'IBM Plex Sans Arabic', sans-serif",
             }}
-            title={theme === "dark" ? "الوضع النهاري" : "الوضع الليلي"}
           >
             {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
             <span>
@@ -301,6 +262,7 @@ export default function Login() {
         </div>
       </header>
 
+      {/* المحتوى */}
       <div
         style={{
           flex: 1,
@@ -321,6 +283,7 @@ export default function Login() {
               transition: "background-color 0.3s ease, border-color 0.3s ease",
             }}
           >
+            {/* التبويبات */}
             <div
               style={{
                 display: "flex",
@@ -389,6 +352,7 @@ export default function Login() {
               </button>
             </div>
 
+            {/* نموذج العنصر */}
             {mode === "agent" && (
               <form
                 onSubmit={handleAgentLogin}
@@ -436,7 +400,8 @@ export default function Login() {
                       letterSpacing: "0.35em",
                       outline: "none",
                       boxSizing: "border-box",
-                      transition: "background-color 0.3s ease, border-color 0.3s ease",
+                      transition:
+                        "background-color 0.3s ease, border-color 0.3s ease",
                     }}
                   />
                 </div>
@@ -479,47 +444,15 @@ export default function Login() {
                       letterSpacing: "0.15em",
                       outline: "none",
                       boxSizing: "border-box",
-                      transition: "background-color 0.3s ease, border-color 0.3s ease",
+                      transition:
+                        "background-color 0.3s ease, border-color 0.3s ease",
                     }}
                   />
-                </div>
-
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "flex-start",
-                    gap: "0.5rem",
-                    padding: "0.65rem 0.75rem",
-                    backgroundColor: "rgba(59, 130, 246, 0.08)",
-                    border: `1px solid rgba(59, 130, 246, 0.3)`,
-                    borderRadius: "10px",
-                  }}
-                >
-                  <Navigation
-                    size={16}
-                    style={{
-                      color: "var(--info)",
-                      marginTop: "0.15rem",
-                      flexShrink: 0,
-                    }}
-                  />
-                  <p
-                    style={{
-                      fontSize: "0.7rem",
-                      color: "var(--info)",
-                      margin: 0,
-                      fontWeight: "700",
-                      lineHeight: "1.5",
-                    }}
-                  >
-                    عند تسجيل الدخول، سيُطلب منك السماح بالوصول للموقع.
-                    <strong> لا يمكن الدخول بدون GPS.</strong>
-                  </p>
                 </div>
 
                 <button
                   type="submit"
-                  disabled={loading || gpsLoading}
+                  disabled={loading}
                   style={{
                     display: "flex",
                     alignItems: "center",
@@ -534,15 +467,13 @@ export default function Login() {
                     fontSize: "1.05rem",
                     border: "none",
                     borderRadius: "10px",
-                    cursor: loading || gpsLoading ? "not-allowed" : "pointer",
-                    opacity: loading || gpsLoading ? 0.6 : 1,
+                    cursor: loading ? "not-allowed" : "pointer",
+                    opacity: loading ? 0.6 : 1,
                     boxShadow: "0 4px 16px rgba(201, 162, 39, 0.4)",
                     fontFamily: "'IBM Plex Sans Arabic', sans-serif",
                   }}
                 >
-                  {gpsLoading ? (
-                    <span>جارٍ التحقق من GPS...</span>
-                  ) : loading ? (
+                  {loading ? (
                     <span>جارٍ الدخول...</span>
                   ) : (
                     <>
@@ -554,6 +485,7 @@ export default function Login() {
               </form>
             )}
 
+            {/* نموذج الإدارة */}
             {mode === "admin" && (
               <form
                 onSubmit={handleAdminLogin}
@@ -599,7 +531,8 @@ export default function Login() {
                       letterSpacing: "0.35em",
                       outline: "none",
                       boxSizing: "border-box",
-                      transition: "background-color 0.3s ease, border-color 0.3s ease",
+                      transition:
+                        "background-color 0.3s ease, border-color 0.3s ease",
                     }}
                   />
                 </div>

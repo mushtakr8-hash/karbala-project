@@ -1,7 +1,10 @@
 import { useState, useEffect, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
-import { subscribeToCases, subscribeToUsers } from "../../services/firestore";
+import {
+  subscribeToCases,
+  subscribeToUsers,
+} from "../../services/firestore";
 import { saveCasesLocal } from "../../offline/db";
 import type { Case, User, BelongingType } from "../../types";
 import {
@@ -14,6 +17,7 @@ import {
   User as UserIcon,
   Clock,
   ChevronLeft,
+  ChevronDown,
   Hash,
   Plus,
   Package,
@@ -27,6 +31,7 @@ import {
   FileCheck,
   Shirt,
   Box,
+  Filter,
 } from "lucide-react";
 
 const C = {
@@ -99,7 +104,6 @@ export function BelongingIcon({
   }
 }
 
-// ⚡ دالة آمنة لتحويل أي قيمة لـ string
 function safeStr(value: unknown): string {
   if (value === null || value === undefined) return "";
   return String(value);
@@ -113,6 +117,11 @@ export default function CasesManagement() {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
+
+  const [selectedAgentCode, setSelectedAgentCode] = useState<string | null>(
+    null
+  );
+  const [showAgentMenu, setShowAgentMenu] = useState(false);
 
   const urlFilter = (searchParams.get("filter") as FilterType) || "all";
   const [filter, setFilter] = useState<FilterType>(urlFilter);
@@ -143,8 +152,41 @@ export default function CasesManagement() {
     };
   }, []);
 
+  const agentsWithCases = useMemo(() => {
+    const agentCounts = new Map<string, number>();
+
+    cases.forEach((c) => {
+      const code = safeStr(c.reportedBy);
+      if (code) {
+        agentCounts.set(code, (agentCounts.get(code) || 0) + 1);
+      }
+    });
+
+    return users
+      .filter((u) => u.role === "agent")
+      .map((u) => ({
+        code: u.code,
+        name: u.name,
+        employeeId: u.employeeId,
+        count: agentCounts.get(u.code) || 0,
+        active: u.active,
+      }))
+      .sort((a, b) => b.count - a.count);
+  }, [users, cases]);
+
+  const selectedAgent = useMemo(() => {
+    if (!selectedAgentCode) return null;
+    return agentsWithCases.find((a) => a.code === selectedAgentCode) || null;
+  }, [selectedAgentCode, agentsWithCases]);
+
   const filteredCases = useMemo(() => {
     let result = cases;
+
+    if (selectedAgentCode) {
+      result = result.filter(
+        (c) => safeStr(c.reportedBy) === selectedAgentCode
+      );
+    }
 
     if (filter === "person") {
       result = result.filter((c) => c.category === "person");
@@ -186,7 +228,7 @@ export default function CasesManagement() {
     }
 
     return result.sort((a, b) => b.reportedAt - a.reportedAt);
-  }, [cases, query, filter]);
+  }, [cases, query, filter, selectedAgentCode]);
 
   const stats = useMemo(() => {
     const active = cases.filter((c) => c.status !== "delivered");
@@ -239,6 +281,7 @@ export default function CasesManagement() {
             إدارة الحالات
           </h1>
 
+          {/* ⚡ زر إضافة حالة — رجع لمكانه الأصلي */}
           <button
             onClick={() => navigate("/admin/cases/add")}
             style={{
@@ -334,7 +377,14 @@ export default function CasesManagement() {
           )}
         </div>
 
-        <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+        <div
+          style={{
+            display: "flex",
+            gap: "0.4rem",
+            flexWrap: "wrap",
+            alignItems: "center",
+          }}
+        >
           {filters.map((f) => (
             <button
               key={f.key}
@@ -359,7 +409,93 @@ export default function CasesManagement() {
               {f.label}
             </button>
           ))}
+
+          <button
+            onClick={() => setShowAgentMenu(true)}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.4rem",
+              padding: "0.45rem 0.85rem",
+              borderRadius: "8px",
+              fontWeight: "700",
+              fontSize: "0.75rem",
+              cursor: "pointer",
+              marginRight: "auto",
+              border: selectedAgent
+                ? `2px solid ${C.success}`
+                : `2px solid ${C.border}`,
+              backgroundColor: selectedAgent
+                ? "rgba(16, 185, 129, 0.15)"
+                : "transparent",
+              color: selectedAgent ? C.success : C.textSecondary,
+              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+            }}
+          >
+            <Filter size={14} />
+            {selectedAgent ? selectedAgent.name : "كل العناصر"}
+            {selectedAgent ? (
+              <X
+                size={12}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedAgentCode(null);
+                }}
+              />
+            ) : (
+              <ChevronDown size={14} />
+            )}
+          </button>
         </div>
+
+        {selectedAgent && (
+          <div
+            style={{
+              marginTop: "0.75rem",
+              padding: "0.6rem 0.85rem",
+              backgroundColor: "rgba(16, 185, 129, 0.1)",
+              border: `1px solid ${C.success}44`,
+              borderRadius: "8px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "0.5rem",
+            }}
+          >
+            <div
+              style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}
+            >
+              <span style={{ fontSize: "1rem" }}>
+                {selectedAgent.active ? "😀" : "😔"}
+              </span>
+              <span
+                style={{
+                  fontSize: "0.8rem",
+                  fontWeight: "800",
+                  color: C.success,
+                }}
+              >
+                حالات العنصر: {selectedAgent.name} ({filteredCases.length})
+              </span>
+            </div>
+            <button
+              onClick={() => setSelectedAgentCode(null)}
+              style={{
+                padding: "0.3rem 0.6rem",
+                borderRadius: "6px",
+                border: `1px solid ${C.success}55`,
+                backgroundColor: "transparent",
+                color: C.success,
+                fontSize: "0.7rem",
+                fontWeight: "800",
+                cursor: "pointer",
+                fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+              }}
+            >
+              إلغاء الفلتر
+            </button>
+          </div>
+        )}
       </div>
 
       {loading ? (
@@ -387,6 +523,237 @@ export default function CasesManagement() {
               onClick={() => navigate(`/admin/cases/${c.id}`)}
             />
           ))}
+        </div>
+      )}
+
+      {/* ⚡ Popup اختيار العنصر */}
+      {showAgentMenu && (
+        <div
+          onClick={() => setShowAgentMenu(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            backgroundColor: "rgba(0, 0, 0, 0.7)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "1rem",
+            zIndex: 999999,
+            direction: "rtl",
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: C.bgCard,
+              border: `2px solid ${C.gold}`,
+              borderRadius: "16px",
+              padding: "1rem",
+              width: "100%",
+              maxWidth: "400px",
+              maxHeight: "80vh",
+              overflowY: "auto",
+              boxShadow: "0 20px 60px rgba(0,0,0,0.8)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: "0.75rem",
+              }}
+            >
+              <h3
+                style={{
+                  fontSize: "0.95rem",
+                  fontWeight: "800",
+                  color: C.textPrimary,
+                  margin: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "0.4rem",
+                  fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+                }}
+              >
+                <Filter size={18} style={{ color: C.gold }} />
+                اختر عنصراً
+              </h3>
+              <button
+                onClick={() => setShowAgentMenu(false)}
+                style={{
+                  width: "28px",
+                  height: "28px",
+                  borderRadius: "6px",
+                  border: "1px solid rgba(220, 38, 38, 0.3)",
+                  backgroundColor: "rgba(220, 38, 38, 0.12)",
+                  color: C.danger,
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  padding: 0,
+                }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <button
+              onClick={() => {
+                setSelectedAgentCode(null);
+                setShowAgentMenu(false);
+              }}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                width: "100%",
+                padding: "0.75rem 0.85rem",
+                borderRadius: "8px",
+                border: "none",
+                backgroundColor: !selectedAgentCode
+                  ? "rgba(201, 162, 39, 0.15)"
+                  : "transparent",
+                color: !selectedAgentCode ? C.gold : C.textPrimary,
+                cursor: "pointer",
+                fontSize: "0.85rem",
+                fontWeight: "800",
+                textAlign: "right",
+                fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+                marginBottom: "0.25rem",
+              }}
+            >
+              <span>عرض الكل</span>
+              <span
+                style={{
+                  fontSize: "0.65rem",
+                  padding: "0.15rem 0.5rem",
+                  borderRadius: "4px",
+                  backgroundColor: `${C.gold}22`,
+                  color: C.gold,
+                  fontWeight: "800",
+                }}
+              >
+                {stats.total}
+              </span>
+            </button>
+
+            <div
+              style={{
+                height: "1px",
+                backgroundColor: C.border,
+                margin: "0.5rem 0",
+              }}
+            />
+
+            {agentsWithCases.length === 0 ? (
+              <p
+                style={{
+                  padding: "1rem",
+                  textAlign: "center",
+                  fontSize: "0.75rem",
+                  color: C.textMuted,
+                  margin: 0,
+                }}
+              >
+                لا يوجد عناصر
+              </p>
+            ) : (
+              agentsWithCases.map((agent) => (
+                <button
+                  key={agent.code}
+                  onClick={() => {
+                    setSelectedAgentCode(agent.code);
+                    setShowAgentMenu(false);
+                  }}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "0.5rem",
+                    width: "100%",
+                    padding: "0.7rem 0.85rem",
+                    borderRadius: "8px",
+                    border: "none",
+                    backgroundColor:
+                      selectedAgentCode === agent.code
+                        ? "rgba(16, 185, 129, 0.15)"
+                        : "transparent",
+                    color:
+                      selectedAgentCode === agent.code
+                        ? C.success
+                        : C.textPrimary,
+                    cursor: "pointer",
+                    fontSize: "0.85rem",
+                    fontWeight: "700",
+                    textAlign: "right",
+                    fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+                    marginBottom: "0.2rem",
+                  }}
+                  onMouseEnter={(e) => {
+                    if (selectedAgentCode !== agent.code) {
+                      e.currentTarget.style.backgroundColor =
+                        "rgba(201, 162, 39, 0.08)";
+                    }
+                  }}
+                  onMouseLeave={(e) => {
+                    if (selectedAgentCode !== agent.code) {
+                      e.currentTarget.style.backgroundColor = "transparent";
+                    }
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "0.6rem",
+                    }}
+                  >
+                    <span style={{ fontSize: "1rem" }}>
+                      {agent.active ? "😀" : "😔"}
+                    </span>
+                    <div style={{ textAlign: "right" }}>
+                      <div
+                        style={{
+                          fontSize: "0.85rem",
+                          fontWeight: "800",
+                          color: "inherit",
+                        }}
+                      >
+                        {agent.name}
+                      </div>
+                      {agent.employeeId && (
+                        <div
+                          style={{
+                            fontSize: "0.65rem",
+                            color: C.textMuted,
+                            fontWeight: "700",
+                            marginTop: "0.1rem",
+                          }}
+                          dir="ltr"
+                        >
+                          {agent.employeeId}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <span
+                    style={{
+                      fontSize: "0.7rem",
+                      padding: "0.15rem 0.5rem",
+                      borderRadius: "6px",
+                      backgroundColor: `${C.info}22`,
+                      color: C.info,
+                      fontWeight: "800",
+                    }}
+                  >
+                    {agent.count}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
         </div>
       )}
     </AdminLayout>

@@ -7,7 +7,12 @@ import {
   generateId,
   incrementCaseCounter,
   generateCaseNumber,
+  getAllUsers,
 } from "../../services/firestore";
+import {
+  createNotification,
+  buildCaseCreatedNotification,
+} from "../../services/notifications";
 import { saveCaseLocal } from "../../offline/db";
 import { queueCaseCreate } from "../../offline/sync";
 import type {
@@ -64,7 +69,6 @@ const C = {
   warning: "var(--warning)",
 };
 
-// ⚡ أنواع الأشياء مع الأيقونات
 export const BELONGING_TYPES: {
   key: BelongingType;
   label: string;
@@ -129,7 +133,6 @@ export default function ReportCase() {
     priority: "normal" as CasePriority,
   });
 
-  // ⚡ قائمة الأشياء المفقودة
   const [belongings, setBelongings] = useState<BelongingItem[]>([
     { id: generateId("bi"), type: "mobile", description: "" },
   ]);
@@ -170,7 +173,6 @@ export default function ReportCase() {
     }
   };
 
-  // ⚡ إدارة قائمة الأشياء المفقودة
   const addBelonging = () => {
     setBelongings((prev) => [
       ...prev,
@@ -204,7 +206,6 @@ export default function ReportCase() {
     } else {
       if (!form.ownerName.trim()) e.ownerName = "اسم صاحب الشيء مطلوب";
 
-      // ⚡ التحقق من كل شيء: النوع + الوصف
       if (belongings.length === 0) {
         e.belongings = "أضف شيئاً واحداً على الأقل";
       } else {
@@ -268,7 +269,6 @@ export default function ReportCase() {
         newCase.ownerPhone = form.ownerPhone.trim();
         newCase.fullName = form.ownerName.trim();
 
-        // ⚡ حفظ قائمة الأشياء (بدون id الحقل — نظيف)
         newCase.belongings = belongings
           .filter((b) => b.description.trim())
           .map((b) => ({
@@ -277,7 +277,6 @@ export default function ReportCase() {
             description: b.description.trim(),
           }));
 
-        // للتوافق — نوع أول شيء
         if (newCase.belongings.length > 0) {
           newCase.belongingType = newCase.belongings[0].type;
         }
@@ -285,6 +284,57 @@ export default function ReportCase() {
 
       await saveCaseLocal(newCase);
       await queueCaseCreate(newCase);
+
+      // ⚡ إرسال الإشعارات (للمركزية + كل العناصر)
+      try {
+        const allUsers = await getAllUsers();
+
+        const caseTitle =
+          newCase.category === "person"
+            ? newCase.fullName || "بدون اسم"
+            : newCase.ownerName || "مفقودات";
+
+        // 1. إشعار للمركزية (الأدمن)
+        await createNotification(
+          buildCaseCreatedNotification({
+            toUserId: "admin",
+            fromUserId: user.code,
+            fromUserName: user.name,
+            caseId: newCase.id,
+            caseNumber: newCase.caseNumber,
+            caseTitle,
+            category: newCase.category,
+            type: newCase.type,
+            priority: newCase.priority,
+          })
+        );
+
+        // 2. إشعار لكل العناصر الآخرين
+        const otherAgents = allUsers.filter(
+          (u) =>
+            u.role === "agent" &&
+            u.active !== false &&
+            u.code !== user.code
+        );
+
+        for (const agent of otherAgents) {
+          await createNotification(
+            buildCaseCreatedNotification({
+              toUserId: agent.code,
+              fromUserId: user.code,
+              fromUserName: user.name,
+              caseId: newCase.id,
+              caseNumber: newCase.caseNumber,
+              caseTitle,
+              category: newCase.category,
+              type: newCase.type,
+              priority: newCase.priority,
+            })
+          );
+        }
+      } catch (notifErr) {
+        console.warn("Failed to send notifications:", notifErr);
+      }
 
       toast.success(`تم تسجيل الحالة: ${caseNumber}`);
       setTimeout(() => navigate("/agent"), 800);
@@ -299,7 +349,6 @@ export default function ReportCase() {
   return (
     <AgentLayout showBack>
       <form onSubmit={handleSubmit}>
-        {/* التبويبات */}
         <div style={{ display: "flex", gap: "0.65rem", marginBottom: "1rem" }}>
           <button
             type="button"
@@ -359,7 +408,6 @@ export default function ReportCase() {
           </button>
         </div>
 
-        {/* نوع الحالة */}
         <div
           style={{
             backgroundColor: C.bgCard,
@@ -442,7 +490,6 @@ export default function ReportCase() {
           </div>
         </div>
 
-        {/* حقول شخص */}
         {category === "person" && (
           <>
             <Section title="المعلومات الأساسية" icon={<User size={20} />}>
@@ -536,7 +583,6 @@ export default function ReportCase() {
           </>
         )}
 
-        {/* حقول مفقودات */}
         {category === "belonging" && (
           <>
             <Section title="بيانات المالك (للتحقق)" icon={<User size={20} />}>
@@ -597,7 +643,6 @@ export default function ReportCase() {
               </Field>
             </Section>
 
-            {/* ⚡ قائمة الأشياء المفقودة */}
             <div
               style={{
                 backgroundColor: C.bgCard,
@@ -654,7 +699,6 @@ export default function ReportCase() {
                 </button>
               </div>
 
-              {/* خطأ */}
               {errors.belongings && (
                 <p
                   style={{
@@ -668,7 +712,6 @@ export default function ReportCase() {
                 </p>
               )}
 
-              {/* القائمة */}
               <div
                 style={{
                   display: "flex",
@@ -693,7 +736,6 @@ export default function ReportCase() {
           </>
         )}
 
-        {/* المكان */}
         <Section title="المكان" icon={<MapPin size={20} />}>
           <Field label="المكان / الموقع - اختياري">
             <input
@@ -761,7 +803,6 @@ export default function ReportCase() {
           </div>
         </Section>
 
-        {/* الوصف */}
         <Section title="الوصف والملاحظات" icon={<Activity size={20} />}>
           <Field label="ملاحظات عامة - اختياري">
             <textarea
@@ -794,7 +835,6 @@ export default function ReportCase() {
           </Field>
         </Section>
 
-        {/* معلومات العنصر */}
         {user && (
           <div
             style={{
@@ -841,7 +881,6 @@ export default function ReportCase() {
           </div>
         )}
 
-        {/* الأزرار */}
         <div style={{ display: "flex", gap: "0.65rem", marginTop: "1rem" }}>
           <button
             type="button"
@@ -903,10 +942,6 @@ export default function ReportCase() {
   );
 }
 
-// ═══════════════════════════════════════════
-// صف الشيء الواحد (Belonging Row)
-// ═══════════════════════════════════════════
-
 function BelongingRow({
   index,
   belonging,
@@ -934,7 +969,6 @@ function BelongingRow({
         position: "relative",
       }}
     >
-      {/* الرأس */}
       <div
         style={{
           display: "flex",
@@ -989,14 +1023,12 @@ function BelongingRow({
               justifyContent: "center",
               padding: 0,
             }}
-            title="حذف هذا الشيء"
           >
             <Trash2 size={14} />
           </button>
         )}
       </div>
 
-      {/* النوع */}
       <label
         style={{
           display: "block",
@@ -1049,7 +1081,6 @@ function BelongingRow({
         </span>
       </button>
 
-      {/* اختيار النوع — Grid */}
       {showTypes && (
         <div
           style={{
@@ -1106,7 +1137,6 @@ function BelongingRow({
         </div>
       )}
 
-      {/* الوصف */}
       <label
         style={{
           display: "block",
@@ -1148,10 +1178,6 @@ function BelongingRow({
     </div>
   );
 }
-
-// ═══════════════════════════════════════════
-// مكونات مساعدة
-// ═══════════════════════════════════════════
 
 const inputStyle: React.CSSProperties = {
   width: "100%",

@@ -8,8 +8,13 @@ import {
   incrementCaseCounter,
   generateCaseNumber,
   createCase,
+  getAllUsers,
 } from "../../services/firestore";
 import { saveCaseLocal } from "../../offline/db";
+import {
+  createNotification,
+  buildCaseCreatedNotification,
+} from "../../services/notifications";
 import type {
   Case,
   CaseType,
@@ -120,7 +125,6 @@ export default function AddCase() {
     priority: "normal" as CasePriority,
   });
 
-  // ⚡ قائمة الأشياء المفقودة
   const [belongings, setBelongings] = useState<BelongingItem[]>([
     { id: generateId("bi"), type: "mobile", description: "" },
   ]);
@@ -161,7 +165,6 @@ export default function AddCase() {
     }
   };
 
-  // ⚡ إدارة قائمة الأشياء
   const addBelonging = () => {
     setBelongings((prev) => [
       ...prev,
@@ -269,11 +272,41 @@ export default function AddCase() {
       await saveCaseLocal(newCase);
       await createCase(newCase);
 
+      // ⚡ إرسال إشعارات لكل العناصر النشطة
+      try {
+        const allUsers = await getAllUsers();
+        const agents = allUsers.filter(
+          (u) => u.role === "agent" && u.active !== false
+        );
+
+        const caseTitle =
+          newCase.category === "person"
+            ? newCase.fullName || "بدون اسم"
+            : newCase.ownerName || "مفقودات";
+
+        for (const agent of agents) {
+          const notif = buildCaseCreatedNotification({
+            toUserId: agent.code,
+            fromUserId: "admin",
+            fromUserName: "مدير العمليات",
+            caseId: newCase.id,
+            caseNumber: newCase.caseNumber,
+            caseTitle,
+            category: newCase.category,
+            type: newCase.type,
+            priority: newCase.priority,
+          });
+          await createNotification(notif);
+        }
+      } catch (notifErr) {
+        console.warn("Failed to send notifications:", notifErr);
+      }
+
       toast.success(`تم تسجيل الحالة: ${caseNumber}`);
       setTimeout(() => navigate("/admin/cases"), 600);
     } catch (err) {
       console.error(err);
-      toast.error("فشل الحفظ");
+      toast.failed && toast.error("فشل الحفظ");
     } finally {
       setSubmitting(false);
     }
@@ -282,7 +315,6 @@ export default function AddCase() {
   return (
     <AdminLayout showBack>
       <form onSubmit={handleSubmit}>
-        {/* التبويبات */}
         <div style={{ display: "flex", gap: "0.65rem", marginBottom: "1rem" }}>
           <button
             type="button"
@@ -341,9 +373,7 @@ export default function AddCase() {
             <span>مفقودات</span>
           </button>
         </div>
-
-        {/* نوع الحالة */}
-        <div
+                <div
           style={{
             backgroundColor: C.bgCard,
             border: `2px solid ${C.border}`,
@@ -425,7 +455,6 @@ export default function AddCase() {
           </div>
         </div>
 
-        {/* حقول شخص */}
         {category === "person" && (
           <>
             <Section title="المعلومات الأساسية" icon={<User size={20} />}>
@@ -519,7 +548,6 @@ export default function AddCase() {
           </>
         )}
 
-        {/* حقول مفقودات */}
         {category === "belonging" && (
           <>
             <Section title="بيانات المالك (للتحقق)" icon={<User size={20} />}>
@@ -584,7 +612,6 @@ export default function AddCase() {
               </Field>
             </Section>
 
-            {/* قائمة الأشياء */}
             <div
               style={{
                 backgroundColor: C.bgCard,
@@ -678,7 +705,6 @@ export default function AddCase() {
           </>
         )}
 
-        {/* المكان */}
         <Section title="المكان" icon={<MapPin size={20} />}>
           <Field label="المكان / الموقع - اختياري">
             <input
@@ -746,7 +772,6 @@ export default function AddCase() {
           </div>
         </Section>
 
-        {/* الوصف */}
         <Section title="الوصف والملاحظات" icon={<Activity size={20} />}>
           <Field label="ملاحظات عامة - اختياري">
             <textarea
@@ -779,7 +804,6 @@ export default function AddCase() {
           </Field>
         </Section>
 
-        {/* الأزرار */}
         <div style={{ display: "flex", gap: "0.65rem", marginTop: "1rem" }}>
           <button
             type="button"
@@ -840,11 +864,6 @@ export default function AddCase() {
     </AdminLayout>
   );
 }
-
-// ═══════════════════════════════════════════
-// صف الشيء الواحد
-// ═══════════════════════════════════════════
-
 function BelongingRow({
   index,
   belonging,
@@ -1075,10 +1094,6 @@ function BelongingRow({
     </div>
   );
 }
-
-// ═══════════════════════════════════════════
-// مكونات مساعدة
-// ═══════════════════════════════════════════
 
 const inputStyle: React.CSSProperties = {
   width: "100%",

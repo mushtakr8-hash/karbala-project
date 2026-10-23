@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { getUser, addAuditLog, generateId } from "../services/firestore";
 import { db } from "../firebase/config";
-import { doc, onSnapshot, setDoc, updateDoc } from "firebase/firestore";
+import { doc, onSnapshot, setDoc, updateDoc, getDoc } from "firebase/firestore";
 import {
   saveUserLocal,
   saveSettingLocal,
@@ -19,6 +19,7 @@ import type { User, UserRole, Session } from "../types";
 
 const ADMIN_SECRET_CODE = "1129";
 const STORAGE_KEY = "karbala_current_user";
+const HEARTBEAT_INTERVAL = 5000; // كل 5 ثواني (أسرع)
 
 interface AuthState {
   user: User | null;
@@ -35,6 +36,70 @@ interface AuthState {
 
 let currentUnsubscribe: (() => void) | null = null;
 let heartbeatInterval: number | null = null;
+
+// ═══════════════════════════════════════════
+// دالة: إغلاق الجلسات القديمة
+// ═══════════════════════════════════════════
+async function closeOldSessions(code: string): Promise<void> {
+  try {
+    const activeSession = await getActiveSessionLocal(code);
+    if (activeSession && !activeSession.logoutAt) {
+      const now = Date.now();
+      const durationSeconds = Math.floor((now - activeSession.loginAt) / 1000);
+      await updateSessionLocal({
+        ...activeSession,
+        logoutAt: now,
+        durationSeconds,
+      });
+      try {
+        await updateDoc(doc(db, "sessions", activeSession.id), {
+          logoutAt: now,
+          durationSeconds,
+        });
+      } catch (err) {
+        console.warn("closeOldSessions:", err);
+      }
+    }
+  } catch (err) {
+    console.error("closeOldSessions error:", err);
+  }
+}
+
+// ═══════════════════════════════════════════
+// دالة: إغلاق الجلسة نهائياً
+// ═══════════════════════════════════════════
+async function closeCurrentSession(
+  user: User
+): Promise<number> {
+  const now = Date.now();
+  let sessionSeconds = 0;
+
+  // 1. إغلاق الجلسة
+  try {
+    const activeSession = await getActiveSessionLocal(user.code);
+    if (activeSession && !activeSession.logoutAt) {
+      sessionSeconds = Math.floor((now - activeSession.loginAt) / 1000);
+      await updateSessionLocal({
+        ...activeSession,
+        logoutAt: now,
+        durationSeconds: sessionSeconds,
+      });
+
+      try {
+        await updateDoc(doc(db, "sessions", activeSession.id), {
+          logoutAt: now,
+          durationSeconds: sessionSeconds,
+        });
+      } catch (err) {
+        console.warn("Close session Firebase:", err);
+      }
+    }
+  } catch (err) {
+    console.error("closeCurrentSession:", err);
+  }
+
+  return (user.accumulatedSeconds || 0) + sessionSeconds;
+}
 
 export const useAuth = create<AuthState>((set, get) => ({
   user: null,
@@ -83,6 +148,9 @@ export const useAuth = create<AuthState>((set, get) => ({
         return false;
       }
 
+      // ⚡ إغلاق أي جلسة قديمة أولاً
+      await closeOldSessions(code);
+
       const now = Date.now();
 
       const updatedUser: User = {
@@ -90,11 +158,12 @@ export const useAuth = create<AuthState>((set, get) => ({
         status: "online",
         lastSeenAt: now,
         currentSessionStart: now,
-        active: true,
+        accumulatedSeconds: user.accumulatedSeconds || 0,
       };
 
       await saveUserLocal(updatedUser);
 
+      // ⚡ جلسة جديدة
       const sessionId = generateId("session");
       const newSession: Session = {
         id: sessionId,
@@ -121,10 +190,10 @@ export const useAuth = create<AuthState>((set, get) => ({
           status: "online",
           lastSeenAt: now,
           currentSessionStart: now,
-          active: true,
+          accumulatedSeconds: user.accumulatedSeconds || 0,
         });
       } catch (err) {
-        console.warn("Firebase update failed, using queue:", err);
+        console.warn("Firebase update failed:", err);
         await queueUserStatus(code, "online");
       }
 
@@ -147,7 +216,6 @@ export const useAuth = create<AuthState>((set, get) => ({
       });
 
       startAutoLocation(code);
-      sendLocationImmediately(code);
       subscribeToUserChanges(code, set);
       startHeartbeat(code);
 
@@ -228,41 +296,7 @@ export const useAuth = create<AuthState>((set, get) => ({
 
       if (user && user.role === "agent") {
         const now = Date.now();
-
-        try {
-          const activeSession = await getActiveSessionLocal(user.code);
-          if (activeSession) {
-            const durationSeconds = Math.floor(
-              (now - activeSession.loginAt) / 1000
-            );
-
-            const closedSession: Session = {
-              ...activeSession,
-              logoutAt: now,
-              durationSeconds,
-            };
-
-            await updateSessionLocal(closedSession);
-
-            try {
-              await updateDoc(doc(db, "sessions", activeSession.id), {
-                logoutAt: now,
-                durationSeconds,
-              });
-            } catch (err) {
-              console.warn("Could not update session in Firebase:", err);
-            }
-          }
-        } catch (err) {
-          console.error("Session close error:", err);
-        }
-
-        const sessionSeconds = user.currentSessionStart
-          ? Math.floor((now - user.currentSessionStart) / 1000)
-          : 0;
-
-        const newAccumulated =
-          (user.accumulatedSeconds || 0) + sessionSeconds;
+        const newAccumulated = await closeCurrentSession(user);
 
         const updatedUser: User = {
           ...user,
@@ -282,7 +316,7 @@ export const useAuth = create<AuthState>((set, get) => ({
             lastSeenAt: now,
           });
         } catch (err) {
-          console.warn("Direct update failed:", err);
+          console.warn("logout update:", err);
           await queueUserStatus(user.code, "offline");
         }
 
@@ -292,11 +326,7 @@ export const useAuth = create<AuthState>((set, get) => ({
           by: user.code,
           byName: user.name,
           at: now,
-          details: {
-            role: "agent",
-            sessionSeconds,
-            accumulated: newAccumulated,
-          },
+          details: { role: "agent", accumulated: newAccumulated },
         });
       }
 
@@ -327,7 +357,7 @@ export const useAuth = create<AuthState>((set, get) => ({
           const remote = await getUser(savedUser.code);
           if (remote) freshUser = remote;
         } catch (err) {
-          console.warn("Could not refresh user:", err);
+          console.warn("restoreSession getUser:", err);
         }
 
         const now = Date.now();
@@ -343,6 +373,9 @@ export const useAuth = create<AuthState>((set, get) => ({
             : freshUser;
 
         if (freshUser.role === "agent") {
+          // ⚡ إغلاق أي جلسة قديمة أولاً
+          await closeOldSessions(freshUser.code);
+
           await saveUserLocal(updatedUser);
 
           const sessionId = generateId("session");
@@ -373,7 +406,7 @@ export const useAuth = create<AuthState>((set, get) => ({
               currentSessionStart: now,
             });
           } catch (err) {
-            console.warn("Could not save session:", err);
+            console.warn("restoreSession update:", err);
             await queueUserStatus(freshUser.code, "online");
           }
 
@@ -388,7 +421,6 @@ export const useAuth = create<AuthState>((set, get) => ({
 
         if (updatedUser.role === "agent") {
           startAutoLocation(updatedUser.code);
-          sendLocationImmediately(updatedUser.code);
           subscribeToUserChanges(updatedUser.code, set);
           startHeartbeat(updatedUser.code);
         }
@@ -405,37 +437,7 @@ export const useAuth = create<AuthState>((set, get) => ({
 }));
 
 // ═══════════════════════════════════════════
-// ⚡ إرسال الموقع فوراً بعد تسجيل الدخول
-// ═══════════════════════════════════════════
-function sendLocationImmediately(code: string): void {
-  if (!navigator.geolocation) return;
-
-  navigator.geolocation.getCurrentPosition(
-    async (pos) => {
-      try {
-        const now = Date.now();
-        await updateDoc(doc(db, "users", code), {
-          lastLocation: {
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            at: now,
-          },
-          lastSeenAt: now,
-          status: "online",
-        });
-      } catch (err) {
-        console.warn("Initial location send failed:", err);
-      }
-    },
-    (err) => {
-      console.warn("Initial GPS error:", err.message);
-    },
-    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-  );
-}
-
-// ═══════════════════════════════════════════
-// Heartbeat: تحديث lastSeenAt كل 30 ثانية
+// Heartbeat — كل 5 ثواني
 // ═══════════════════════════════════════════
 function startHeartbeat(code: string): void {
   if (heartbeatInterval !== null) {
@@ -446,7 +448,7 @@ function startHeartbeat(code: string): void {
 
   heartbeatInterval = window.setInterval(() => {
     sendHeartbeat(code);
-  }, 30000);
+  }, HEARTBEAT_INTERVAL);
 }
 
 function stopHeartbeat(): void {
@@ -468,28 +470,90 @@ async function sendHeartbeat(code: string): Promise<void> {
 }
 
 // ═══════════════════════════════════════════
-// إغلاق الجلسة عند إغلاق الصفحة
+// صفحات الويب: pagehide / pageshow / beforeunload
 // ═══════════════════════════════════════════
 if (typeof window !== "undefined") {
+  // 1. عند إخفاء الصفحة (تصغير التطبيق / سحب للخلف)
+  window.addEventListener("pagehide", () => {
+    const state = useAuth.getState();
+    if (state.user && state.user.role === "agent") {
+      const now = Date.now();
+      const code = state.user.code;
+
+      const sessionSeconds = state.user.currentSessionStart
+        ? Math.floor((now - state.user.currentSessionStart) / 1000)
+        : 0;
+      const newAccumulated =
+        (state.user.accumulatedSeconds || 0) + sessionSeconds;
+
+      try {
+        const url = `https://firestore.googleapis.com/v1/projects/missing-center/databases/(default)/documents/users/${code}?updateMask.fieldPaths=status&updateMask.fieldPaths=currentSessionStart&updateMask.fieldPaths=accumulatedSeconds&updateMask.fieldPaths=lastSeenAt`;
+
+        const payload = JSON.stringify({
+          fields: {
+            status: { stringValue: "offline" },
+            currentSessionStart: { nullValue: null },
+            accumulatedSeconds: { integerValue: String(newAccumulated) },
+            lastSeenAt: { integerValue: String(now) },
+          },
+        });
+
+        navigator.sendBeacon?.(url, payload);
+      } catch (err) {
+        console.warn("pagehide beacon:", err);
+      }
+    }
+  });
+
+  // 2. عند عودة الصفحة
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) {
+      const state = useAuth.getState();
+      if (state.user && state.user.role === "agent") {
+        sendHeartbeat(state.user.code);
+      }
+    }
+  });
+
+  // 3. عند إغلاق التاب
   window.addEventListener("beforeunload", () => {
     const state = useAuth.getState();
     if (state.user && state.user.role === "agent") {
-      const code = state.user.code;
       const now = Date.now();
+      const code = state.user.code;
+
+      const sessionSeconds = state.user.currentSessionStart
+        ? Math.floor((now - state.user.currentSessionStart) / 1000)
+        : 0;
+      const newAccumulated =
+        (state.user.accumulatedSeconds || 0) + sessionSeconds;
 
       try {
-        navigator.sendBeacon?.(
-          `https://firestore.googleapis.com/v1/projects/missing-center/databases/(default)/documents/users/${code}`,
-          JSON.stringify({})
-        );
-      } catch (err) {
-        // تجاهل
-      }
+        const url = `https://firestore.googleapis.com/v1/projects/missing-center/databases/(default)/documents/users/${code}?updateMask.fieldPaths=status&updateMask.fieldPaths=currentSessionStart&updateMask.fieldPaths=accumulatedSeconds&updateMask.fieldPaths=lastSeenAt`;
 
-      localStorage.setItem(
-        "karbala_pending_offline",
-        JSON.stringify({ code, at: now })
-      );
+        const payload = JSON.stringify({
+          fields: {
+            status: { stringValue: "offline" },
+            currentSessionStart: { nullValue: null },
+            accumulatedSeconds: { integerValue: String(newAccumulated) },
+            lastSeenAt: { integerValue: String(now) },
+          },
+        });
+
+        navigator.sendBeacon?.(url, payload);
+      } catch (err) {
+        console.warn("beforeunload beacon:", err);
+      }
+    }
+  });
+
+  // 4. نبضة عند العودة للصفحة
+  document.addEventListener("visibilitychange", () => {
+    const state = useAuth.getState();
+    if (state.user && state.user.role === "agent") {
+      if (document.visibilityState === "visible") {
+        sendHeartbeat(state.user.code);
+      }
     }
   });
 }

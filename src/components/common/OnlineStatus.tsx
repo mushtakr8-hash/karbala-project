@@ -1,67 +1,56 @@
-import { useEffect, useState } from "react";
-import {
-  subscribeToSyncStatus,
-  type SyncStatus,
-} from "../../offline/sync";
+import { useState, useEffect } from "react";
+import { useAuth } from "../../hooks/useAuth";
+
+const ONLINE_TIMEOUT_MS = 2 * 60 * 1000;
 
 export default function OnlineStatus() {
-  const [status, setStatus] = useState<SyncStatus>({
-    online: navigator.onLine,
-    syncing: false,
-    pending: 0,
-    lastSyncAt: null,
-    lastError: null,
-  });
+  const { user, role } = useAuth();
+  const [, setTick] = useState(0);
 
   useEffect(() => {
-    const unsubscribe = subscribeToSyncStatus(setStatus);
-    return unsubscribe;
+    const interval = window.setInterval(() => setTick((t) => t + 1), 5000);
+    return () => clearInterval(interval);
   }, []);
 
-  let bgColor = "rgba(16, 185, 129, 0.15)";
-  let textColor = "#10B981";
-  let borderColor = "rgba(16, 185, 129, 0.3)";
-  let dot = "●";
-  let label = "متصل";
+  if (!user) return null;
 
-  if (!status.online) {
-    bgColor = "rgba(220, 38, 38, 0.15)";
-    textColor = "#DC2626";
-    borderColor = "rgba(220, 38, 38, 0.3)";
-    dot = "●";
-    label = "غير متصل";
-  } else if (status.syncing) {
-    bgColor = "rgba(245, 158, 11, 0.15)";
-    textColor = "#F59E0B";
-    borderColor = "rgba(245, 158, 11, 0.3)";
-    dot = "●";
-    label = "مزامنة...";
-  } else if (status.pending > 0) {
-    bgColor = "rgba(245, 158, 11, 0.15)";
-    textColor = "#F59E0B";
-    borderColor = "rgba(245, 158, 11, 0.3)";
-    dot = "●";
-    label = `${status.pending} معلّق`;
-  }
+  // ⚡ الأدمن دايماً "متصل" إذا فاتح
+  const isOnline =
+    role === "admin"
+      ? true
+      : user.status === "online" &&
+        user.lastSeenAt &&
+        Date.now() - user.lastSeenAt < ONLINE_TIMEOUT_MS;
 
   return (
     <div
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: "0.375rem",
-        padding: "0.25rem 0.625rem",
+        gap: "0.5rem",
+        padding: "0.4rem 0.9rem",
         borderRadius: "999px",
-        backgroundColor: bgColor,
-        border: `1px solid ${borderColor}`,
-        color: textColor,
-        fontSize: "0.7rem",
-        fontWeight: "bold",
-        fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+        backgroundColor: isOnline
+          ? "rgba(16, 185, 129, 0.15)"
+          : "rgba(100, 116, 139, 0.12)",
+        border: `2px solid ${isOnline ? "#10B981" : "rgba(100, 116, 139, 0.4)"}`,
+        boxShadow: isOnline
+          ? "0 0 12px rgba(16, 185, 129, 0.4), inset 0 0 8px rgba(16, 185, 129, 0.08)"
+          : "none",
+        transition: "all 0.3s ease",
       }}
     >
-      <span style={{ fontSize: "0.5rem" }}>{dot}</span>
-      <span>{label}</span>
+      <span style={{ fontSize: "1rem" }}>{isOnline ? "😀" : "😔"}</span>
+      <span
+        style={{
+          fontSize: "0.78rem",
+          fontWeight: "800",
+          color: isOnline ? "#10B981" : "#94A3B8",
+          fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+        }}
+      >
+        {isOnline ? "متصل" : "غير متصل"}
+      </span>
     </div>
   );
 }

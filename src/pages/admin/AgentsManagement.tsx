@@ -1,25 +1,17 @@
 import { useState, useEffect, useMemo } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
-import { subscribeToUsers, createUser } from "../../services/firestore";
-import { saveUserLocal, getSessionsByAgent } from "../../offline/db";
-import { db } from "../../firebase/config";
-import { collection, query, where, getDocs } from "firebase/firestore";
-import type { User, Session } from "../../types";
-import toast from "react-hot-toast";
+import { subscribeToUsers } from "../../services/firestore";
+import { getAllUsersLocal } from "../../offline/db";
+import type { User } from "../../types";
 import {
   Users,
   Search,
-  Plus,
   X,
-  User as UserIcon,
+  ChevronLeft,
+  Clock,
   Phone,
   Hash,
-  Activity,
-  Clock,
-  Save,
-  ChevronLeft,
-  BadgeCheck,
   LogIn,
   LogOut,
   History,
@@ -31,7 +23,6 @@ const C = {
   bgInput: "var(--bg-input)",
   bgSecondary: "var(--bg-secondary)",
   gold: "var(--gold)",
-  goldLight: "var(--gold-light)",
   textPrimary: "var(--text-primary)",
   textSecondary: "var(--text-secondary)",
   textMuted: "var(--text-muted)",
@@ -45,188 +36,99 @@ const C = {
 
 const ONLINE_TIMEOUT_MS = 2 * 60 * 1000;
 
-type FilterType = "all" | "online" | "offline";
-
-export function getEffectiveStatus(user: User): "online" | "offline" {
-  if (user.status !== "online") return "offline";
-  const now = Date.now();
-  const lastSeen = user.lastSeenAt || 0;
-  if (now - lastSeen > ONLINE_TIMEOUT_MS) return "offline";
-  return "online";
+function secondsToHMS(totalSeconds: number) {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return { hours, minutes, seconds };
 }
 
 export default function AgentsManagement() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-
   const [users, setUsers] = useState<User[]>([]);
-  const [sessionsMap, setSessionsMap] = useState<Record<string, Session[]>>({});
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
-  const [showAdd, setShowAdd] = useState(false);
-
-  const initialFilter = (searchParams.get("filter") as FilterType) || "all";
-  const [filter, setFilter] = useState<FilterType>(initialFilter);
   const [, setTick] = useState(0);
 
   useEffect(() => {
-    const interval = window.setInterval(() => setTick((t) => t + 1), 15000);
+    const interval = window.setInterval(() => setTick((t) => t + 1), 1000);
     return () => clearInterval(interval);
   }, []);
 
   useEffect(() => {
-    const urlFilter = (searchParams.get("filter") as FilterType) || "all";
-    setFilter(urlFilter);
-  }, [searchParams]);
+    (async () => {
+      try {
+        const local = await getAllUsersLocal();
+        setUsers(local.filter((u) => u.role === "agent"));
+        setLoading(false);
+      } catch (err) {
+        console.error(err);
+      }
+    })();
 
-  useEffect(() => {
-    const unsubscribe = subscribeToUsers((remote) => {
-      setUsers(remote);
+    const unsub = subscribeToUsers((remote) => {
+      setUsers(remote.filter((u) => u.role === "agent"));
       setLoading(false);
     });
-    return unsubscribe;
+    return () => unsub();
   }, []);
 
-  // ⚡ تحميل جلسات كل عنصر
-  useEffect(() => {
-    const loadSessions = async () => {
-      const agents = users.filter((u) => u.role === "agent");
-      const map: Record<string, Session[]> = {};
+  const isAgentOnline = (u: User): boolean => {
+    if (u.status !== "online") return false;
+    if (!u.lastSeenAt) return false;
+    return Date.now() - u.lastSeenAt < ONLINE_TIMEOUT_MS;
+  };
 
-      for (const agent of agents) {
-        try {
-          // حاول من Firebase أولاً
-          const q = query(
-            collection(db, "sessions"),
-            where("agentCode", "==", agent.code)
-          );
-          const snap = await getDocs(q);
-          const firebaseSessions = snap.docs.map(
-            (d) => d.data() as Session
-          );
-
-          if (firebaseSessions.length > 0) {
-            map[agent.code] = firebaseSessions.sort(
-              (a, b) => b.loginAt - a.loginAt
-            );
-          } else {
-            // احتياطي: من IndexedDB
-            const localSessions = await getSessionsByAgent(agent.code);
-            map[agent.code] = localSessions;
-          }
-        } catch (err) {
-          console.warn(`Sessions load failed for ${agent.code}:`, err);
-          try {
-            const localSessions = await getSessionsByAgent(agent.code);
-            map[agent.code] = localSessions;
-          } catch {
-            map[agent.code] = [];
-          }
-        }
-      }
-
-      setSessionsMap(map);
-    };
-
-    if (users.length > 0) {
-      loadSessions();
-    }
-  }, [users]);
-
-  const filteredUsers = useMemo(() => {
-    let result = users.filter((u) => u.role === "agent");
-
-    if (filter === "online") {
-      result = result.filter((u) => getEffectiveStatus(u) === "online");
-    } else if (filter === "offline") {
-      result = result.filter((u) => getEffectiveStatus(u) === "offline");
-    }
+  const filtered = useMemo(() => {
+    let result = users;
 
     if (query.trim()) {
       const q = query.trim().toLowerCase();
       result = result.filter(
         (u) =>
-          u.name.toLowerCase().includes(q) ||
-          u.code.includes(q) ||
-          u.phone.includes(q) ||
-          (u.employeeId && u.employeeId.toLowerCase().includes(q))
+          (u.name || "").toLowerCase().includes(q) ||
+          (u.code || "").toLowerCase().includes(q) ||
+          (u.employeeId || "").toLowerCase().includes(q) ||
+          (u.phone || "").toLowerCase().includes(q)
       );
     }
 
-    return result.sort((a, b) => b.lastSeenAt - a.lastSeenAt);
-  }, [users, query, filter]);
+    return [...result].sort((a, b) => {
+      const aOnline = isAgentOnline(a) ? 1 : 0;
+      const bOnline = isAgentOnline(b) ? 1 : 0;
+      return bOnline - aOnline;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [users, query]);
 
   const stats = useMemo(() => {
-    const agents = users.filter((u) => u.role === "agent");
+    const online = users.filter((u) => isAgentOnline(u)).length;
     return {
-      total: agents.length,
-      online: agents.filter((u) => getEffectiveStatus(u) === "online").length,
-      offline: agents.filter((u) => getEffectiveStatus(u) === "offline")
-        .length,
+      total: users.length,
+      online,
+      offline: users.length - online,
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [users]);
-
-  const filters: { key: FilterType; label: string; color: string }[] = [
-    { key: "all", label: `الكل (${stats.total})`, color: C.gold },
-    { key: "online", label: `متصل (${stats.online})`, color: C.success },
-    {
-      key: "offline",
-      label: `غير متصل (${stats.offline})`,
-      color: C.textMuted,
-    },
-  ];
 
   return (
     <AdminLayout>
-      <div style={{ marginBottom: "1.25rem" }}>
-        <div
+      <div style={{ marginBottom: "1rem" }}>
+        <h1
           style={{
+            fontSize: "1.5rem",
+            fontWeight: "800",
+            color: C.textPrimary,
+            margin: 0,
+            marginBottom: "0.25rem",
             display: "flex",
             alignItems: "center",
-            justifyContent: "space-between",
-            gap: "0.5rem",
-            flexWrap: "wrap",
-            marginBottom: "0.35rem",
+            gap: "0.6rem",
           }}
         >
-          <h1
-            style={{
-              fontSize: "clamp(1.2rem, 2vw, 1.8rem)",
-              fontWeight: "800",
-              color: C.textPrimary,
-              margin: 0,
-              display: "flex",
-              alignItems: "center",
-              gap: "0.6rem",
-            }}
-          >
-            <Users size={28} style={{ color: C.gold }} />
-            إدارة العناصر
-          </h1>
-
-          <button
-            onClick={() => setShowAdd(true)}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "0.5rem",
-              padding: "0.7rem 1.25rem",
-              borderRadius: "10px",
-              border: "none",
-              background: `linear-gradient(135deg, ${C.goldLight} 0%, ${C.gold} 100%)`,
-              color: "#0A1420",
-              fontWeight: "800",
-              fontSize: "0.85rem",
-              cursor: "pointer",
-              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-              boxShadow: "0 4px 16px rgba(201, 162, 39, 0.3)",
-            }}
-          >
-            <Plus size={18} />
-            إضافة عنصر
-          </button>
-        </div>
-
+          <Users size={26} style={{ color: C.gold }} />
+          إدارة العناصر
+        </h1>
         <p
           style={{
             fontSize: "0.8rem",
@@ -235,7 +137,7 @@ export default function AgentsManagement() {
             fontWeight: "600",
           }}
         >
-          اضغط على البطاقة لعرض التفاصيل والصلاحيات وسجل الجلسات
+          اضغط على البطاقة لعرض التفاصيل
         </p>
       </div>
 
@@ -299,110 +201,89 @@ export default function AgentsManagement() {
           )}
         </div>
 
-        <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
-          {filters.map((f) => (
-            <button
-              key={f.key}
-              type="button"
-              onClick={() => setFilter(f.key)}
-              style={{
-                padding: "0.45rem 0.85rem",
-                borderRadius: "8px",
-                fontWeight: "700",
-                fontSize: "0.75rem",
-                cursor: "pointer",
-                border:
-                  filter === f.key
-                    ? `2px solid ${f.color}`
-                    : `2px solid ${C.border}`,
-                backgroundColor:
-                  filter === f.key ? `${f.color}20` : "transparent",
-                color: filter === f.key ? f.color : C.textSecondary,
-                fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-              }}
-            >
-              {f.label}
-            </button>
-          ))}
+        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <FilterChip
+            label={`الكل (${stats.total})`}
+            active={true}
+            color={C.gold}
+            onClick={() => setQuery("")}
+          />
+          <FilterChip
+            label={`متصل (${stats.online})`}
+            active={false}
+            color={C.success}
+            onClick={() => {}}
+          />
+          <FilterChip
+            label={`غير متصل (${stats.offline})`}
+            active={false}
+            color={C.textMuted}
+            onClick={() => {}}
+          />
         </div>
       </div>
 
       {loading ? (
         <EmptyState text="جارٍ التحميل..." />
-      ) : filteredUsers.length === 0 ? (
-        <EmptyState
-          text={stats.total === 0 ? "لا يوجد عناصر بعد" : "لا توجد نتائج"}
-        />
+      ) : filtered.length === 0 ? (
+        <EmptyState text="لا توجد عناصر" />
       ) : (
         <div
           style={{
             display: "grid",
             gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))",
-            gap: "0.75rem",
+            gap: "0.85rem",
           }}
         >
-          {filteredUsers.map((u) => (
+          {filtered.map((u) => (
             <AgentCard
               key={u.code}
               user={u}
-              sessions={sessionsMap[u.code] || []}
+              isOnline={isAgentOnline(u)}
               onClick={() => navigate(`/admin/agents/${u.code}`)}
             />
           ))}
         </div>
       )}
-
-      {showAdd && (
-        <AddAgentModal
-          onClose={() => setShowAdd(false)}
-          existingCodes={users.map((u) => u.code)}
-          existingEmployeeIds={
-            users.map((u) => u.employeeId).filter(Boolean) as string[]
-          }
-        />
-      )}
     </AdminLayout>
   );
 }
 
-// ═══════════════════════════════════════════
-// بطاقة عنصر — مع معلومات الجلسة
-// ═══════════════════════════════════════════
-
 function AgentCard({
   user,
-  sessions,
+  isOnline,
   onClick,
 }: {
   user: User;
-  sessions: Session[];
+  isOnline: boolean;
   onClick: () => void;
 }) {
-  const effectiveStatus = getEffectiveStatus(user);
-  const isOnline = effectiveStatus === "online";
-  const isStale = user.status === "online" && !isOnline;
+  const liveSeconds = useMemo(() => {
+    const accumulated = user.accumulatedSeconds || 0;
+    if (!isOnline || !user.currentSessionStart) {
+      return accumulated;
+    }
+    const current = Math.floor((Date.now() - user.currentSessionStart) / 1000);
+    return accumulated + current;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, isOnline]);
 
-  const sessionSeconds = getSessionSeconds(user);
-  const { hours, minutes, seconds } = secondsToHMS(sessionSeconds);
-
-  // ⚡ آخر جلسة
-  const lastSession = sessions[0];
-  const lastLogin = lastSession?.loginAt;
-  const lastLogout = lastSession?.logoutAt;
+  const { hours, minutes, seconds } = secondsToHMS(liveSeconds);
 
   return (
     <button
       onClick={onClick}
       style={{
         backgroundColor: C.bgCard,
-        border: `2px solid ${isOnline ? "rgba(16, 185, 129, 0.4)" : C.border}`,
-        borderRadius: "12px",
+        border: `2px solid ${isOnline ? "#10B981" : C.border}`,
+        borderRadius: "14px",
         padding: "1rem",
-        cursor: "pointer",
         textAlign: "right",
+        cursor: "pointer",
         fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+        transition: "all 0.2s",
+        boxShadow: isOnline ? "0 0 16px rgba(16, 185, 129, 0.15)" : "none",
         width: "100%",
-        transition: "background-color 0.15s",
       }}
       onMouseEnter={(e) => {
         e.currentTarget.style.backgroundColor = C.bgCardHover;
@@ -411,137 +292,134 @@ function AgentCard({
         e.currentTarget.style.backgroundColor = C.bgCard;
       }}
     >
-      {/* الرأس */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
-          gap: "0.75rem",
-          marginBottom: "0.75rem",
+          justifyContent: "space-between",
+          gap: "0.5rem",
+          marginBottom: "0.85rem",
         }}
       >
         <div
           style={{
-            width: "48px",
-            height: "48px",
-            borderRadius: "12px",
-            backgroundColor: isOnline
-              ? "rgba(16, 185, 129, 0.15)"
-              : "rgba(100, 116, 139, 0.15)",
-            border: `2px solid ${
-              isOnline
-                ? "rgba(16, 185, 129, 0.4)"
-                : "rgba(100, 116, 139, 0.4)"
-            }`,
             display: "flex",
             alignItems: "center",
-            justifyContent: "center",
-            color: isOnline ? C.success : C.textMuted,
-            flexShrink: 0,
+            gap: "0.6rem",
+            flex: 1,
+            minWidth: 0,
           }}
         >
-          <UserIcon size={24} />
-        </div>
-
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <h3
-            style={{
-              fontSize: "1rem",
-              fontWeight: "800",
-              color: C.textPrimary,
-              margin: 0,
-              marginBottom: "0.15rem",
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-            }}
-          >
-            {user.name}
-          </h3>
           <div
             style={{
+              width: "42px",
+              height: "42px",
+              borderRadius: "10px",
+              backgroundColor: isOnline
+                ? "rgba(16, 185, 129, 0.2)"
+                : "rgba(100, 116, 139, 0.15)",
+              border: `2px solid ${
+                isOnline ? "#10B981" : "rgba(100, 116, 139, 0.4)"
+              }`,
               display: "flex",
-              gap: "0.4rem",
-              flexWrap: "wrap",
               alignItems: "center",
+              justifyContent: "center",
+              color: isOnline ? C.success : C.textMuted,
+              flexShrink: 0,
+              fontSize: "1.2rem",
             }}
           >
-            <span
+            {isOnline ? "😀" : "😔"}
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <p
               style={{
-                fontSize: "0.6rem",
+                fontSize: "0.95rem",
                 fontWeight: "800",
-                color: C.gold,
-                padding: "0.15rem 0.5rem",
-                borderRadius: "999px",
-                backgroundColor: "rgba(201, 162, 39, 0.15)",
-                border: `1px solid rgba(201, 162, 39, 0.3)`,
+                color: C.textPrimary,
+                margin: 0,
+                marginBottom: "0.15rem",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
               }}
-              dir="ltr"
             >
-              {user.employeeId || "بدون رمز"}
-            </span>
+              {user.name}
+            </p>
             <span
               style={{
-                fontSize: "0.6rem",
+                fontSize: "0.65rem",
                 fontWeight: "800",
                 color: isOnline ? C.success : C.textMuted,
                 padding: "0.15rem 0.5rem",
                 borderRadius: "999px",
                 backgroundColor: isOnline
-                  ? "rgba(16, 185, 129, 0.15)"
+                  ? "rgba(16, 185, 129, 0.2)"
                   : "rgba(100, 116, 139, 0.15)",
                 border: `1px solid ${
-                  isOnline
-                    ? "rgba(16, 185, 129, 0.3)"
-                    : "rgba(100, 116, 139, 0.3)"
+                  isOnline ? "#10B981" : "rgba(100, 116, 139, 0.3)"
                 }`,
               }}
             >
-              {isOnline ? "متصل" : isStale ? "متصل سابقاً" : "غير متصل"}
+              {isOnline ? "متصل" : "غير متصل"}
             </span>
           </div>
         </div>
 
-        <ChevronLeft size={20} style={{ color: C.textMuted }} />
+        <div
+          style={{
+            fontSize: "0.65rem",
+            fontWeight: "800",
+            color: C.gold,
+            padding: "0.2rem 0.5rem",
+            borderRadius: "6px",
+            backgroundColor: "rgba(201, 162, 39, 0.1)",
+            border: `1px solid ${C.gold}40`,
+            flexShrink: 0,
+          }}
+          dir="ltr"
+        >
+          {user.employeeId || "—"}
+        </div>
       </div>
 
-      {/* الوقت التراكمي */}
       <div
         style={{
           backgroundColor: isOnline
             ? "rgba(16, 185, 129, 0.08)"
-            : "rgba(100, 116, 139, 0.08)",
+            : "rgba(100, 116, 139, 0.05)",
           border: `1px solid ${
             isOnline ? "rgba(16, 185, 129, 0.3)" : "rgba(100, 116, 139, 0.2)"
           }`,
           borderRadius: "10px",
-          padding: "0.6rem",
-          marginBottom: "0.65rem",
+          padding: "0.75rem",
           textAlign: "center",
+          marginBottom: "0.75rem",
         }}
       >
-        <p
+        <div
           style={{
-            fontSize: "0.65rem",
-            color: C.textMuted,
-            margin: 0,
-            marginBottom: "0.2rem",
-            fontWeight: "700",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            gap: "0.25rem",
+            gap: "0.3rem",
+            marginBottom: "0.25rem",
           }}
         >
-          <Clock
-            size={12}
-            style={{ color: isOnline ? C.success : C.textMuted }}
-          />
-          الوقت التراكمي
-        </p>
+          <Clock size={12} style={{ color: isOnline ? C.success : C.textMuted }} />
+          <span
+            style={{
+              fontSize: "0.65rem",
+              color: C.textMuted,
+              fontWeight: "700",
+            }}
+          >
+            الوقت التراكمي
+          </span>
+        </div>
         <p
           style={{
-            fontSize: "1.35rem",
+            fontSize: "1.5rem",
             fontWeight: "800",
             color: isOnline ? C.success : C.textPrimary,
             margin: 0,
@@ -556,154 +434,151 @@ function AgentCard({
         </p>
       </div>
 
-      {/* ⚡ جلسات: آخر دخول/خروج + عدد الجلسات */}
       <div
         style={{
           display: "grid",
           gridTemplateColumns: "1fr 1fr 1fr",
           gap: "0.4rem",
-          marginBottom: "0.65rem",
         }}
       >
-        {/* آخر دخول */}
-        <div
-          style={{
-            backgroundColor: "rgba(16, 185, 129, 0.06)",
-            border: "1px solid rgba(16, 185, 129, 0.2)",
-            borderRadius: "8px",
-            padding: "0.45rem 0.3rem",
-            textAlign: "center",
-          }}
-        >
-          <LogIn size={12} style={{ color: C.success }} />
-          <p
-            style={{
-              fontSize: "0.55rem",
-              color: C.textMuted,
-              margin: "0.15rem 0 0.1rem 0",
-              fontWeight: "700",
-            }}
-          >
-            دخول
-          </p>
-          <p
-            style={{
-              fontSize: "0.6rem",
-              color: C.textPrimary,
-              margin: 0,
-              fontWeight: "700",
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-            }}
-          >
-            {lastLogin ? getShortTime(lastLogin) : "—"}
-          </p>
-        </div>
-
-        {/* آخر خروج */}
-        <div
-          style={{
-            backgroundColor: "rgba(220, 38, 38, 0.06)",
-            border: "1px solid rgba(220, 38, 38, 0.2)",
-            borderRadius: "8px",
-            padding: "0.45rem 0.3rem",
-            textAlign: "center",
-          }}
-        >
-          <LogOut size={12} style={{ color: C.danger }} />
-          <p
-            style={{
-              fontSize: "0.55rem",
-              color: C.textMuted,
-              margin: "0.15rem 0 0.1rem 0",
-              fontWeight: "700",
-            }}
-          >
-            خروج
-          </p>
-          <p
-            style={{
-              fontSize: "0.6rem",
-              color: C.textPrimary,
-              margin: 0,
-              fontWeight: "700",
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-            }}
-          >
-            {lastLogout ? getShortTime(lastLogout) : isOnline ? "نشط" : "—"}
-          </p>
-        </div>
-
-        {/* عدد الجلسات */}
-        <div
-          style={{
-            backgroundColor: "rgba(201, 162, 39, 0.06)",
-            border: "1px solid rgba(201, 162, 39, 0.2)",
-            borderRadius: "8px",
-            padding: "0.45rem 0.3rem",
-            textAlign: "center",
-          }}
-        >
-          <History size={12} style={{ color: C.gold }} />
-          <p
-            style={{
-              fontSize: "0.55rem",
-              color: C.textMuted,
-              margin: "0.15rem 0 0.1rem 0",
-              fontWeight: "700",
-            }}
-          >
-            جلسات
-          </p>
-          <p
-            style={{
-              fontSize: "0.75rem",
-              color: C.gold,
-              margin: 0,
-              fontWeight: "800",
-            }}
-            dir="ltr"
-          >
-            {sessions.length}
-          </p>
-        </div>
+        <MiniBox
+          icon={<LogIn size={14} />}
+          label="دخول"
+          value={user.currentSessionStart ? "نشط" : "—"}
+          color={isOnline ? C.success : C.textMuted}
+        />
+        <MiniBox
+          icon={<LogOut size={14} />}
+          label="خروج"
+          value={!isOnline && user.lastSeenAt ? "قبل قليل" : "—"}
+          color={C.danger}
+        />
+        <MiniBox
+          icon={<History size={14} />}
+          label="جلسات"
+          value="—"
+          color={C.info}
+        />
       </div>
 
-      {/* معلومات إضافية */}
       <div
         style={{
-          display: "flex",
-          flexDirection: "column",
-          gap: "0.4rem",
-          fontSize: "0.75rem",
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr",
+          gap: "0.5rem",
+          marginTop: "0.75rem",
+          paddingTop: "0.75rem",
+          borderTop: `1px solid ${C.borderLight}`,
         }}
       >
-        <InfoRow
-          icon={<Hash size={14} />}
-          label="رمز الدخول"
+        <InfoLine
+          icon={<Hash size={12} />}
+          label="الرمز"
           value={user.code}
-          mono
         />
-        <InfoRow
-          icon={<Phone size={14} />}
+        <InfoLine
+          icon={<Phone size={12} />}
           label="الهاتف"
           value={user.phone}
           mono
-        />
-        <InfoRow
-          icon={<Activity size={14} />}
-          label="آخر ظهور"
-          value={getTimeAgo(user.lastSeenAt)}
         />
       </div>
     </button>
   );
 }
 
-function InfoRow({
+function FilterChip({
+  label,
+  active,
+  color,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  color: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        padding: "0.5rem 0.9rem",
+        borderRadius: "8px",
+        fontWeight: "800",
+        fontSize: "0.75rem",
+        cursor: "pointer",
+        border: active ? `2px solid ${color}` : `2px solid ${C.border}`,
+        backgroundColor: active ? `${color}20` : "transparent",
+        color: active ? color : C.textSecondary,
+        fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
+function MiniBox({
+  icon,
+  label,
+  value,
+  color,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  color: string;
+}) {
+  return (
+    <div
+      style={{
+        padding: "0.5rem 0.4rem",
+        borderRadius: "8px",
+        backgroundColor: C.bgSecondary,
+        border: `1px solid ${C.borderLight}`,
+        textAlign: "center",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: "0.2rem",
+          color: color,
+          marginBottom: "0.15rem",
+        }}
+      >
+        {icon}
+      </div>
+      <p
+        style={{
+          fontSize: "0.6rem",
+          color: C.textMuted,
+          margin: 0,
+          fontWeight: "700",
+        }}
+      >
+        {label}
+      </p>
+      <p
+        style={{
+          fontSize: "0.75rem",
+          color: color,
+          margin: 0,
+          fontWeight: "800",
+          whiteSpace: "nowrap",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+        }}
+      >
+        {value}
+      </p>
+    </div>
+  );
+}
+
+function InfoLine({
   icon,
   label,
   value,
@@ -715,32 +590,22 @@ function InfoRow({
   mono?: boolean;
 }) {
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: "0.5rem",
-      }}
-    >
+    <div style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}>
+      <span style={{ color: C.gold }}>{icon}</span>
       <span
         style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "0.4rem",
+          fontSize: "0.65rem",
           color: C.textMuted,
           fontWeight: "700",
-          fontSize: "0.7rem",
         }}
       >
-        <span style={{ color: C.gold }}>{icon}</span>
-        {label}
+        {label}:
       </span>
       <span
         style={{
+          fontSize: "0.72rem",
           color: C.textPrimary,
-          fontWeight: "700",
-          fontSize: "0.75rem",
+          fontWeight: "800",
           fontFamily: mono ? "monospace" : "inherit",
         }}
         dir={mono ? "ltr" : "rtl"}
@@ -765,422 +630,7 @@ function EmptyState({ text }: { text: string }) {
         fontWeight: "700",
       }}
     >
-      <Users size={48} style={{ color: C.textMuted, marginBottom: "1rem" }} />
-      <p style={{ margin: 0 }}>{text}</p>
+      {text}
     </div>
   );
-}
-
-// ═══════════════════════════════════════════
-// نافذة إضافة عنصر
-// ═══════════════════════════════════════════
-
-function AddAgentModal({
-  onClose,
-  existingCodes,
-  existingEmployeeIds,
-}: {
-  onClose: () => void;
-  existingCodes: string[];
-  existingEmployeeIds: string[];
-}) {
-  const [form, setForm] = useState({
-    code: "",
-    employeeId: "",
-    name: "",
-    phone: "",
-  });
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [submitting, setSubmitting] = useState(false);
-
-  const validate = (): boolean => {
-    const e: Record<string, string> = {};
-    if (!/^\d{4}$/.test(form.code)) e.code = "الرمز يجب أن يكون 4 أرقام";
-    if (existingCodes.includes(form.code))
-      e.code = "هذا الرمز مستخدم مسبقاً";
-    if (!form.employeeId.trim()) e.employeeId = "رمز العنصر مطلوب";
-    if (existingEmployeeIds.includes(form.employeeId.trim()))
-      e.employeeId = "رمز العنصر مستخدم مسبقاً";
-    if (!form.name.trim()) e.name = "الاسم مطلوب";
-    if (!/^\d{11}$/.test(form.phone))
-      e.phone = "رقم الموبايل يجب أن يكون 11 رقماً";
-    setErrors(e);
-    return Object.keys(e).length === 0;
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!validate()) return;
-
-    setSubmitting(true);
-    try {
-      const now = Date.now();
-      const newUser: User = {
-        code: form.code,
-        employeeId: form.employeeId.trim(),
-        name: form.name.trim(),
-        phone: form.phone,
-        role: "agent",
-        status: "offline",
-        lastSeenAt: now,
-        accumulatedSeconds: 0,
-        active: true,
-        createdAt: now,
-      };
-
-      await saveUserLocal(newUser);
-      const ok = await createUser(newUser);
-
-      if (ok) {
-        toast.success(
-          `تم إضافة العنصر: ${newUser.name} (${newUser.employeeId})`
-        );
-        onClose();
-      } else {
-        toast.error("فشل إضافة العنصر");
-      }
-    } catch (err) {
-      console.error(err);
-      toast.error("حدث خطأ");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        backgroundColor: "rgba(0, 0, 0, 0.75)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "1rem",
-        zIndex: 100,
-        direction: "rtl",
-        overflowY: "auto",
-      }}
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          backgroundColor: C.bgCard,
-          border: `2px solid ${C.gold}`,
-          borderRadius: "16px",
-          padding: "1.5rem",
-          width: "100%",
-          maxWidth: "460px",
-          boxShadow: "0 20px 60px rgba(0, 0, 0, 0.6)",
-          margin: "auto",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            marginBottom: "1.25rem",
-          }}
-        >
-          <h2
-            style={{
-              fontSize: "1.15rem",
-              fontWeight: "800",
-              color: C.textPrimary,
-              margin: 0,
-              display: "flex",
-              alignItems: "center",
-              gap: "0.5rem",
-              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-            }}
-          >
-            <Plus size={22} style={{ color: C.gold }} />
-            إضافة عنصر جديد
-          </h2>
-          <button
-            onClick={onClose}
-            style={{
-              width: "32px",
-              height: "32px",
-              borderRadius: "8px",
-              backgroundColor: "rgba(220, 38, 38, 0.12)",
-              border: "1px solid rgba(220, 38, 38, 0.3)",
-              color: C.danger,
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              padding: 0,
-            }}
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        <div
-          style={{
-            backgroundColor: "rgba(201, 162, 39, 0.08)",
-            border: `1px solid ${C.border}`,
-            borderRadius: "10px",
-            padding: "0.7rem",
-            marginBottom: "1rem",
-            display: "flex",
-            alignItems: "center",
-            gap: "0.5rem",
-          }}
-        >
-          <BadgeCheck size={16} style={{ color: C.gold }} />
-          <p
-            style={{
-              fontSize: "0.7rem",
-              color: C.textSecondary,
-              margin: 0,
-              fontWeight: "600",
-              lineHeight: "1.5",
-            }}
-          >
-            رمز العنصر ثابت لا يتغير، ويُثبّت في كل حالة يسجّلها
-          </p>
-        </div>
-
-        <form
-          onSubmit={handleSubmit}
-          style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
-        >
-          <ModalField
-            label="رمز العنصر (EMP-XXX)"
-            error={errors.employeeId}
-            required
-          >
-            <input
-              type="text"
-              value={form.employeeId}
-              onChange={(e) =>
-                setForm({ ...form, employeeId: e.target.value })
-              }
-              placeholder="مثال: EMP-001"
-              dir="ltr"
-              style={modalInputStyle}
-            />
-          </ModalField>
-
-          <ModalField
-            label="رمز الدخول (4 أرقام)"
-            error={errors.code}
-            required
-          >
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={4}
-              value={form.code}
-              onChange={(e) =>
-                setForm({ ...form, code: e.target.value.replace(/\D/g, "") })
-              }
-              placeholder="0000"
-              dir="ltr"
-              style={modalInputStyle}
-            />
-          </ModalField>
-
-          <ModalField label="الاسم الكامل" error={errors.name} required>
-            <input
-              type="text"
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="مثال: علي حسين محمد"
-              style={modalInputStyle}
-            />
-          </ModalField>
-
-          <ModalField
-            label="رقم الموبايل (11 رقم)"
-            error={errors.phone}
-            required
-          >
-            <input
-              type="tel"
-              inputMode="numeric"
-              maxLength={11}
-              value={form.phone}
-              onChange={(e) =>
-                setForm({ ...form, phone: e.target.value.replace(/\D/g, "") })
-              }
-              placeholder="07XXXXXXXXX"
-              dir="ltr"
-              style={modalInputStyle}
-            />
-          </ModalField>
-
-          <div
-            style={{
-              display: "flex",
-              gap: "0.65rem",
-              marginTop: "0.5rem",
-            }}
-          >
-            <button
-              type="button"
-              onClick={onClose}
-              style={{
-                flex: 1,
-                padding: "0.85rem",
-                borderRadius: "10px",
-                fontWeight: "800",
-                fontSize: "0.9rem",
-                border: `2px solid ${C.border}`,
-                backgroundColor: C.bgSecondary,
-                color: C.textSecondary,
-                cursor: "pointer",
-                fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-              }}
-            >
-              إلغاء
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              style={{
-                flex: 2,
-                padding: "0.85rem",
-                borderRadius: "10px",
-                fontWeight: "800",
-                fontSize: "0.95rem",
-                border: "none",
-                background: `linear-gradient(135deg, ${C.goldLight} 0%, ${C.gold} 100%)`,
-                color: "#0A1420",
-                cursor: submitting ? "not-allowed" : "pointer",
-                opacity: submitting ? 0.6 : 1,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "0.5rem",
-                fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-              }}
-            >
-              {submitting ? (
-                <span>جارٍ الحفظ...</span>
-              ) : (
-                <>
-                  <Save size={18} />
-                  <span>حفظ العنصر</span>
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-function ModalField({
-  label,
-  error,
-  required,
-  children,
-}: {
-  label: string;
-  error?: string;
-  required?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div>
-      <label
-        style={{
-          display: "block",
-          fontSize: "0.8rem",
-          fontWeight: "700",
-          color: C.textSecondary,
-          marginBottom: "0.4rem",
-          fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-        }}
-      >
-        {label}
-        {required && <span style={{ color: C.danger }}> *</span>}
-      </label>
-      {children}
-      {error && (
-        <p
-          style={{
-            fontSize: "0.72rem",
-            color: C.danger,
-            margin: "0.25rem 0 0 0",
-            fontWeight: "700",
-            fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-          }}
-        >
-          {error}
-        </p>
-      )}
-    </div>
-  );
-}
-
-const modalInputStyle: React.CSSProperties = {
-  width: "100%",
-  backgroundColor: "var(--bg-input)",
-  border: "2px solid var(--border)",
-  borderRadius: "10px",
-  padding: "0.75rem",
-  color: "var(--text-primary)",
-  fontSize: "0.95rem",
-  fontWeight: "700",
-  outline: "none",
-  boxSizing: "border-box",
-  fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-};
-
-function getSessionSeconds(user: User): number {
-  const accumulated = user.accumulatedSeconds || 0;
-
-  if (user.status !== "online" || !user.currentSessionStart) {
-    return accumulated;
-  }
-
-  const now = Date.now();
-  const lastSeen = user.lastSeenAt || 0;
-
-  if (now - lastSeen > ONLINE_TIMEOUT_MS) {
-    return accumulated;
-  }
-
-  const current = Math.floor((now - user.currentSessionStart) / 1000);
-  return accumulated + current;
-}
-
-function secondsToHMS(totalSeconds: number): {
-  hours: number;
-  minutes: number;
-  seconds: number;
-} {
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  return { hours, minutes, seconds };
-}
-
-function getShortTime(timestamp: number): string {
-  const date = new Date(timestamp);
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${hours}:${minutes}`;
-}
-
-function getTimeAgo(timestamp: number): string {
-  const now = Date.now();
-  const diff = now - timestamp;
-  const seconds = Math.floor(diff / 1000);
-  const minutes = Math.floor(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-
-  if (seconds < 60) return "الآن";
-  if (minutes < 60) return `قبل ${minutes} د`;
-  if (hours < 24) return `قبل ${hours} س`;
-  if (days < 7) return `قبل ${days} ي`;
-  return new Date(timestamp).toLocaleDateString("ar-IQ");
 }

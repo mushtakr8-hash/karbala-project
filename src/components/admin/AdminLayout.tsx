@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import { useTheme } from "../../hooks/useTheme";
 import OnlineStatus from "../common/OnlineStatus";
+import NotificationBell from "../common/NotificationBell";
 import toast from "react-hot-toast";
 import {
   LayoutDashboard,
@@ -328,7 +329,18 @@ export default function AdminLayout({
                 </p>
               </div>
             </div>
-            <OnlineStatus />
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "0.4rem",
+              }}
+            >
+              <div style={{ flex: 1 }}>
+                <OnlineStatus />
+              </div>
+              <NotificationBell />
+            </div>
           </div>
         )}
 
@@ -593,6 +605,7 @@ export default function AdminLayout({
               </div>
 
               <div style={{ display: "flex", gap: "0.4rem", flexShrink: 0 }}>
+                <NotificationBell />
                 <button
                   onClick={toggleTheme}
                   style={{

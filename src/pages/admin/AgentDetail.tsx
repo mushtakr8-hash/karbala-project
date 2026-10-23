@@ -82,12 +82,10 @@ export default function AgentDetail() {
     return () => clearInterval(interval);
   }, []);
 
-  // ⚡ دالة موحّدة لتحميل الجلسات — Firebase + IndexedDB
   const loadSessions = async (agentCode: string): Promise<Session[]> => {
     const allSessions: Session[] = [];
     const seenIds = new Set<string>();
 
-    // 1. Firebase
     try {
       const q = query(
         collection(db, "sessions"),
@@ -105,7 +103,6 @@ export default function AgentDetail() {
       console.warn("Firebase sessions load failed:", err);
     }
 
-    // 2. IndexedDB (احتياطي — نضيف ما لم يوجد)
     try {
       const localSessions = await getSessionsByAgent(agentCode);
       localSessions.forEach((session) => {
@@ -118,11 +115,9 @@ export default function AgentDetail() {
       console.warn("Local sessions load failed:", err);
     }
 
-    // 3. ترتيب تنازلي حسب وقت الدخول
     return allSessions.sort((a, b) => b.loginAt - a.loginAt);
   };
 
-  // تحميل البيانات الأولي
   useEffect(() => {
     const load = async () => {
       if (!code) return;
@@ -137,7 +132,6 @@ export default function AgentDetail() {
 
         setLoading(false);
 
-        // تحميل الجلسات بشكل منفصل
         setLoadingSessions(true);
         const loadedSessions = await loadSessions(code);
         setSessions(loadedSessions);
@@ -152,7 +146,6 @@ export default function AgentDetail() {
     load();
   }, [code]);
 
-  // ⚡ دالة تحديث الجلسات يدوياً
   const refreshSessions = async () => {
     if (!code) return;
     setLoadingSessions(true);
@@ -170,26 +163,18 @@ export default function AgentDetail() {
     value: boolean
   ): Promise<void> => {
     if (!user) return;
-
     setSaving(true);
     try {
       const newPermissions: Permissions = {
         ...currentPermissions,
         [key]: value,
       };
-
-      const updatedUser: User = {
-        ...user,
-        permissions: newPermissions,
-      };
-
+      const updatedUser: User = { ...user, permissions: newPermissions };
       await saveUserLocal(updatedUser);
       await updateDoc(doc(db, "users", user.code), {
         permissions: newPermissions,
       });
-
       setUser(updatedUser);
-
       await addAuditLog({
         id: generateId("log"),
         action: "update_permissions",
@@ -199,7 +184,6 @@ export default function AgentDetail() {
         target: user.code,
         details: { permission: key, value },
       });
-
       toast.success("تم تحديث الصلاحية");
     } catch (err) {
       console.error("Update permission error:", err);
@@ -212,7 +196,6 @@ export default function AgentDetail() {
   const toggleActive = async (): Promise<void> => {
     if (!user) return;
     if (!confirm(user.active ? "تعطيل الحساب؟" : "تفعيل الحساب؟")) return;
-
     setSaving(true);
     try {
       const updatedUser: User = { ...user, active: !user.active };
@@ -220,7 +203,6 @@ export default function AgentDetail() {
       await updateDoc(doc(db, "users", user.code), {
         active: updatedUser.active,
       });
-
       setUser(updatedUser);
       toast.success(updatedUser.active ? "تم التفعيل" : "تم التعطيل");
     } catch (err) {
@@ -233,7 +215,6 @@ export default function AgentDetail() {
 
   const resetEverything = async (): Promise<void> => {
     if (!user) return;
-
     setSaving(true);
     try {
       const now = Date.now();
@@ -253,14 +234,12 @@ export default function AgentDetail() {
         lastSeenAt: now,
       });
 
-      // حذف من Firebase
       try {
         const q = query(
           collection(db, "sessions"),
           where("agentCode", "==", user.code)
         );
         const snap = await getDocs(q);
-
         if (snap.size > 0) {
           const batch = writeBatch(db);
           snap.docs.forEach((d) => batch.delete(d.ref));
@@ -270,7 +249,6 @@ export default function AgentDetail() {
         console.warn("Firebase sessions delete failed:", err);
       }
 
-      // حذف من IndexedDB
       try {
         const { clearSessionsLocal } = await import("../../offline/db");
         await clearSessionsLocal();
@@ -289,14 +267,10 @@ export default function AgentDetail() {
         byName: "مدير العمليات",
         at: now,
         target: user.code,
-        details: {
-          type: "reset_everything",
-          resetAccumulated: true,
-          resetSessions: true,
-        },
+        details: { type: "reset_everything" },
       });
 
-      toast.success("تم تصفير الوقت والجلسات بالكامل");
+      toast.success("تم تصفير الوقت والجلسات");
     } catch (err) {
       console.error("Reset error:", err);
       toast.error("فشل التصفير");
@@ -308,35 +282,48 @@ export default function AgentDetail() {
   const effectiveStatus = useMemo(() => {
     if (!user) return "offline" as const;
     if (user.status !== "online") return "offline" as const;
-
     const now = Date.now();
     const lastSeen = user.lastSeenAt || 0;
-
     if (now - lastSeen > ONLINE_TIMEOUT_MS) return "offline" as const;
     return "online" as const;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, Date.now()]);
+  }, [user]);
 
   const liveSessionSeconds = useMemo(() => {
     if (!user) return 0;
-
     const accumulated = user.accumulatedSeconds || 0;
-
     if (user.status !== "online" || !user.currentSessionStart) {
       return accumulated;
     }
-
     const now = Date.now();
     const lastSeen = user.lastSeenAt || 0;
-
     if (now - lastSeen > ONLINE_TIMEOUT_MS) {
       return accumulated;
     }
-
     const current = Math.floor((now - user.currentSessionStart) / 1000);
     return accumulated + current;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, Date.now()]);
+  }, [user]);
+
+  const sessionStats = useMemo(() => {
+    const completedSessions = sessions.filter((s) => s.logoutAt);
+    const totalSessions = sessions.length;
+    const totalSeconds = completedSessions.reduce(
+      (sum, s) => sum + (s.durationSeconds || 0),
+      0
+    );
+    const lastLogin = sessions.length > 0 ? sessions[0].loginAt : null;
+    const lastLogout =
+      completedSessions.length > 0 ? completedSessions[0].logoutAt : null;
+
+    return {
+      totalSessions,
+      completedSessions: completedSessions.length,
+      totalSeconds,
+      lastLogin,
+      lastLogout,
+    };
+  }, [sessions]);
 
   if (loading) {
     return (
@@ -371,13 +358,7 @@ export default function AgentDetail() {
             size={48}
             style={{ color: C.textMuted, marginBottom: "1rem" }}
           />
-          <h2
-            style={{
-              color: C.textPrimary,
-              fontWeight: "800",
-              marginBottom: "0.5rem",
-            }}
-          >
+          <h2 style={{ color: C.textPrimary, fontWeight: "800" }}>
             العنصر غير موجود
           </h2>
           <button
@@ -404,55 +385,36 @@ export default function AgentDetail() {
   const isOnline = effectiveStatus === "online";
   const isStale = user.status === "online" && !isOnline;
   const { hours, minutes, seconds } = secondsToHMS(liveSessionSeconds);
+  const sessionHMS = secondsToHMS(sessionStats.totalSeconds);
 
   const permissionLabels: Record<
     keyof Permissions,
     { label: string; desc: string }
   > = {
-    canReportLost: {
-      label: "تسجيل فقدان",
-      desc: "السماح بتسجيل حالات الفقدان",
-    },
-    canReportFound: {
-      label: "تسجيل عثور",
-      desc: "السماح بتسجيل حالات العثور",
-    },
-    canSearch: {
-      label: "البحث في الحالات",
-      desc: "السماح بالبحث",
-    },
+    canReportLost: { label: "تسجيل فقدان", desc: "السماح بتسجيل حالات الفقدان" },
+    canReportFound: { label: "تسجيل عثور", desc: "السماح بتسجيل حالات العثور" },
+    canSearch: { label: "البحث في الحالات", desc: "السماح بالبحث" },
     canViewAllCases: {
       label: "رؤية كل الحالات",
       desc: "إذا معطّلة → يرى بلاغاته فقط",
     },
-    canSendLocation: {
-      label: "إرسال الموقع",
-      desc: "السماح بإرسال موقعي",
-    },
-    canDeliverCase: {
-      label: "تسليم الحالات",
-      desc: "تسليم المفقود لذويه",
-    },
-    canEditCase: {
-      label: "تعديل الحالات",
-      desc: "تعديل بيانات الحالات",
-    },
-    canDeleteCase: {
-      label: "حذف الحالات",
-      desc: "حذف حالات (خطر!)",
-    },
+    canSendLocation: { label: "إرسال الموقع", desc: "السماح بإرسال موقعي" },
+    canDeliverCase: { label: "تسليم الحالات", desc: "تسليم المفقود لذويه" },
+    canEditCase: { label: "تعديل الحالات", desc: "تعديل بيانات الحالات" },
+    canDeleteCase: { label: "حذف الحالات", desc: "حذف حالات (خطر!)" },
   };
 
   return (
     <AdminLayout showBack>
-      {/* رأس الصفحة */}
       <div
         style={{
           backgroundColor: C.bgCard,
-          border: `2px solid ${isOnline ? "rgba(16, 185, 129, 0.4)" : C.border}`,
+          border: `2px solid ${isOnline ? "#10B981" : C.border}`,
           borderRadius: "12px",
           padding: "1.25rem",
           marginBottom: "1rem",
+          boxShadow: isOnline ? "0 0 20px rgba(16, 185, 129, 0.15)" : "none",
+          transition: "all 0.3s",
         }}
       >
         <div
@@ -472,19 +434,20 @@ export default function AgentDetail() {
               backgroundColor: isOnline
                 ? "rgba(16, 185, 129, 0.15)"
                 : "rgba(100, 116, 139, 0.15)",
-              border: `2px solid ${
-                isOnline
-                  ? "rgba(16, 185, 129, 0.4)"
-                  : "rgba(100, 116, 139, 0.4)"
+              border: `3px solid ${
+                isOnline ? "#10B981" : "rgba(100, 116, 139, 0.4)"
               }`,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              color: isOnline ? C.success : C.textMuted,
+              fontSize: "2rem",
               flexShrink: 0,
+              boxShadow: isOnline
+                ? "0 0 16px rgba(16, 185, 129, 0.4)"
+                : "none",
             }}
           >
-            <UserIcon size={32} />
+            {isOnline ? "😀" : "😔"}
           </div>
 
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -509,26 +472,27 @@ export default function AgentDetail() {
             >
               <span
                 style={{
-                  fontSize: "0.7rem",
+                  fontSize: "0.75rem",
                   fontWeight: "800",
-                  color: isOnline ? C.success : C.textMuted,
-                  padding: "0.2rem 0.6rem",
+                  color: isOnline ? "#FFFFFF" : C.textMuted,
+                  padding: "0.3rem 0.85rem",
                   borderRadius: "999px",
                   backgroundColor: isOnline
-                    ? "rgba(16, 185, 129, 0.15)"
-                    : "rgba(100, 116, 139, 0.15)",
-                  border: `1px solid ${
-                    isOnline
-                      ? "rgba(16, 185, 129, 0.3)"
-                      : "rgba(100, 116, 139, 0.3)"
+                    ? "#10B981"
+                    : "rgba(100, 116, 139, 0.3)",
+                  border: `2px solid ${
+                    isOnline ? "#10B981" : "rgba(100, 116, 139, 0.5)"
                   }`,
+                  boxShadow: isOnline
+                    ? "0 0 12px rgba(16, 185, 129, 0.6)"
+                    : "none",
                 }}
               >
                 {isOnline
-                  ? "متصل"
+                  ? "🟢 متصل الآن"
                   : isStale
-                  ? "متصل سابقاً"
-                  : "غير متصل"}
+                  ? "🟡 متصل سابقاً"
+                  : "⚪ غير متصل"}
               </span>
               <span
                 style={{
@@ -553,7 +517,6 @@ export default function AgentDetail() {
           </div>
         </div>
 
-        {/* أزرار العمليات */}
         <div
           style={{
             display: "flex",
@@ -641,47 +604,46 @@ export default function AgentDetail() {
           </button>
         </div>
 
-        {/* الوقت التراكمي */}
         <div
           style={{
             backgroundColor: isOnline
-              ? "rgba(16, 185, 129, 0.08)"
+              ? "rgba(16, 185, 129, 0.1)"
               : "rgba(100, 116, 139, 0.08)",
-            border: `1px solid ${
-              isOnline ? "rgba(16, 185, 129, 0.3)" : "rgba(100, 116, 139, 0.2)"
+            border: `2px solid ${
+              isOnline ? "#10B981" : "rgba(100, 116, 139, 0.2)"
             }`,
-            borderRadius: "10px",
-            padding: "0.85rem",
+            borderRadius: "12px",
+            padding: "1rem",
             textAlign: "center",
           }}
         >
           <p
             style={{
-              fontSize: "0.7rem",
+              fontSize: "0.75rem",
               color: C.textMuted,
               margin: 0,
-              marginBottom: "0.25rem",
+              marginBottom: "0.35rem",
               fontWeight: "700",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              gap: "0.3rem",
+              gap: "0.35rem",
             }}
           >
             <Clock
-              size={14}
+              size={16}
               style={{ color: isOnline ? C.success : C.textMuted }}
             />
             الوقت التراكمي في الخدمة
           </p>
           <p
             style={{
-              fontSize: "1.85rem",
+              fontSize: "2.25rem",
               fontWeight: "800",
               color: isOnline ? C.success : C.textPrimary,
               margin: 0,
               fontFamily: "monospace",
-              letterSpacing: "0.05em",
+              letterSpacing: "0.08em",
               direction: "ltr",
             }}
           >
@@ -692,9 +654,9 @@ export default function AgentDetail() {
           {isStale && (
             <p
               style={{
-                fontSize: "0.65rem",
+                fontSize: "0.7rem",
                 color: C.warning,
-                margin: "0.4rem 0 0 0",
+                margin: "0.5rem 0 0 0",
                 fontWeight: "700",
               }}
             >
@@ -704,7 +666,50 @@ export default function AgentDetail() {
         </div>
       </div>
 
-      {/* المعلومات الأساسية */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+          gap: "0.6rem",
+          marginBottom: "1rem",
+        }}
+      >
+        <InfoStatCard
+          icon={<LogIn size={18} />}
+          label="آخر دخول"
+          value={
+            sessionStats.lastLogin
+              ? formatTime(sessionStats.lastLogin)
+              : "لا يوجد"
+          }
+          color={C.success}
+        />
+        <InfoStatCard
+          icon={<LogOut size={18} />}
+          label="آخر خروج"
+          value={
+            sessionStats.lastLogout
+              ? formatTime(sessionStats.lastLogout)
+              : "لا يوجد"
+          }
+          color={C.danger}
+        />
+        <InfoStatCard
+          icon={<History size={18} />}
+          label="عدد الجلسات"
+          value={`${sessionStats.totalSessions}`}
+          color={C.info}
+        />
+        <InfoStatCard
+          icon={<Timer size={18} />}
+          label="مجموع الجلسات"
+          value={`${String(sessionHMS.hours).padStart(2, "0")}:${String(
+            sessionHMS.minutes
+          ).padStart(2, "0")}:${String(sessionHMS.seconds).padStart(2, "0")}`}
+          color={C.gold}
+        />
+      </div>
+
       <Section title="المعلومات الأساسية" icon={<UserIcon size={18} />}>
         <InfoRow
           icon={<BadgeCheck size={14} />}
@@ -727,16 +732,21 @@ export default function AgentDetail() {
         <InfoRow
           icon={<Activity size={14} />}
           label="آخر ظهور"
-          value={getTimeAgo(user.lastSeenAt)}
+          value={
+            user.lastSeenAt ? formatFullTime(user.lastSeenAt) : "غير معروف"
+          }
         />
         <InfoRow
           icon={<Calendar size={14} />}
           label="تاريخ الإضافة"
-          value={new Date(user.createdAt).toLocaleDateString("ar-IQ")}
+          value={
+            user.createdAt
+              ? new Date(user.createdAt).toLocaleDateString("ar-IQ")
+              : "غير معروف"
+          }
         />
       </Section>
 
-      {/* الصلاحيات */}
       <Section title="الصلاحيات" icon={<Shield size={18} />}>
         <p
           style={{
@@ -836,7 +846,6 @@ export default function AgentDetail() {
         )}
       </Section>
 
-      {/* ═══════ سجل الجلسات ═══════ */}
       <div
         style={{
           backgroundColor: C.bgCard,
@@ -846,7 +855,6 @@ export default function AgentDetail() {
           marginBottom: "1rem",
         }}
       >
-        {/* العنوان + زر التحديث */}
         <div
           style={{
             display: "flex",
@@ -896,14 +904,15 @@ export default function AgentDetail() {
             <RefreshCw
               size={14}
               style={{
-                animation: loadingSessions ? "spin 1s linear infinite" : "none",
+                animation: loadingSessions
+                  ? "spin 1s linear infinite"
+                  : "none",
               }}
             />
             تحديث
           </button>
         </div>
 
-        {/* المحتوى */}
         {loadingSessions ? (
           <div
             style={{
@@ -945,7 +954,6 @@ export default function AgentDetail() {
         )}
       </div>
 
-      {/* نافذة التعديل */}
       {showEditModal && (
         <EditAgentModal
           user={user}
@@ -957,7 +965,6 @@ export default function AgentDetail() {
         />
       )}
 
-      {/* نافذة التصفير */}
       {showResetConfirm && (
         <ResetConfirmModal
           userName={user.name}
@@ -977,9 +984,73 @@ export default function AgentDetail() {
   );
 }
 
-// ═══════════════════════════════════════════
-// صف الجلسة
-// ═══════════════════════════════════════════
+function InfoStatCard({
+  icon,
+  label,
+  value,
+  color,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  color: string;
+}) {
+  return (
+    <div
+      style={{
+        backgroundColor: C.bgCard,
+        border: `2px solid ${C.border}`,
+        borderRadius: "10px",
+        padding: "0.85rem",
+        display: "flex",
+        alignItems: "center",
+        gap: "0.6rem",
+      }}
+    >
+      <div
+        style={{
+          width: "36px",
+          height: "36px",
+          borderRadius: "8px",
+          backgroundColor: `${color}20`,
+          border: `1px solid ${color}40`,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: color,
+          flexShrink: 0,
+        }}
+      >
+        {icon}
+      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <p
+          style={{
+            fontSize: "0.65rem",
+            color: C.textMuted,
+            margin: 0,
+            fontWeight: "700",
+          }}
+        >
+          {label}
+        </p>
+        <p
+          style={{
+            fontSize: "0.85rem",
+            fontWeight: "800",
+            color: C.textPrimary,
+            margin: "0.15rem 0 0 0",
+            fontFamily: "monospace",
+            direction: "ltr",
+            textAlign: "right",
+          }}
+        >
+          {value}
+        </p>
+      </div>
+    </div>
+  );
+}
 
 function SessionRow({ session }: { session: Session }) {
   const isActive = !session.logoutAt;
@@ -999,11 +1070,12 @@ function SessionRow({ session }: { session: Session }) {
         padding: "0.75rem",
         borderRadius: "10px",
         backgroundColor: isActive
-          ? "rgba(16, 185, 129, 0.08)"
+          ? "rgba(16, 185, 129, 0.1)"
           : "rgba(100, 116, 139, 0.05)",
-        border: `1px solid ${
-          isActive ? "rgba(16, 185, 129, 0.3)" : "rgba(100, 116, 139, 0.2)"
+        border: `2px solid ${
+          isActive ? "#10B981" : "rgba(100, 116, 139, 0.2)"
         }`,
+        opacity: isActive ? 1 : 0.7,
       }}
     >
       <div
@@ -1019,10 +1091,11 @@ function SessionRow({ session }: { session: Session }) {
           {isActive ? (
             <div
               style={{
-                width: "8px",
-                height: "8px",
+                width: "10px",
+                height: "10px",
                 borderRadius: "50%",
                 backgroundColor: C.success,
+                boxShadow: "0 0 8px #10B981",
               }}
             />
           ) : (
@@ -1035,13 +1108,13 @@ function SessionRow({ session }: { session: Session }) {
               color: isActive ? C.success : C.textMuted,
             }}
           >
-            {isActive ? "جلسة نشطة" : "جلسة مكتملة"}
+            {isActive ? "جلسة نشطة الآن" : "جلسة مكتملة"}
           </span>
         </div>
 
         <span
           style={{
-            fontSize: "0.75rem",
+            fontSize: "0.85rem",
             fontWeight: "800",
             color: isActive ? C.success : C.gold,
             fontFamily: "monospace",
@@ -1095,10 +1168,6 @@ function SessionRow({ session }: { session: Session }) {
   );
 }
 
-// ═══════════════════════════════════════════
-// نافذة تأكيد التصفير
-// ═══════════════════════════════════════════
-
 function ResetConfirmModal({
   userName,
   onConfirm,
@@ -1111,7 +1180,6 @@ function ResetConfirmModal({
   saving: boolean;
 }) {
   const [confirmText, setConfirmText] = useState("");
-
   const REQUIRED_TEXT = "تصفير شامل";
   const isValid = confirmText.trim() === REQUIRED_TEXT;
 
@@ -1120,12 +1188,12 @@ function ResetConfirmModal({
       style={{
         position: "fixed",
         inset: 0,
-        backgroundColor: "rgba(0, 0, 0, 0.8)",
+        backgroundColor: "rgba(0, 0, 0, 0.85)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
         padding: "1rem",
-        zIndex: 100,
+        zIndex: 99999,
         direction: "rtl",
         overflowY: "auto",
       }}
@@ -1140,8 +1208,9 @@ function ResetConfirmModal({
           padding: "1.5rem",
           width: "100%",
           maxWidth: "440px",
-          boxShadow: "0 20px 60px rgba(0, 0, 0, 0.6)",
           margin: "auto",
+          position: "relative",
+          zIndex: 100000,
         }}
       >
         <div
@@ -1188,45 +1257,6 @@ function ResetConfirmModal({
         >
           العنصر: <strong style={{ color: C.textPrimary }}>{userName}</strong>
         </p>
-
-        <div
-          style={{
-            backgroundColor: "rgba(220, 38, 38, 0.08)",
-            border: `1px solid rgba(220, 38, 38, 0.3)`,
-            borderRadius: "10px",
-            padding: "0.85rem",
-            marginBottom: "1rem",
-          }}
-        >
-          <p
-            style={{
-              fontSize: "0.75rem",
-              color: C.danger,
-              margin: 0,
-              marginBottom: "0.5rem",
-              fontWeight: "800",
-              display: "flex",
-              alignItems: "center",
-              gap: "0.4rem",
-            }}
-          >
-            ⚠ سيتم حذف:
-          </p>
-          <ul
-            style={{
-              margin: 0,
-              padding: "0 1.2rem",
-              fontSize: "0.72rem",
-              color: C.textSecondary,
-              fontWeight: "600",
-              lineHeight: "1.9",
-            }}
-          >
-            <li>الوقت التراكمي في الخدمة</li>
-            <li>كل جلسات الدخول والخروج</li>
-            <li>سجل آخر دخول / آخر خروج</li>
-          </ul>
-        </div>
 
         <label
           style={{
@@ -1322,10 +1352,6 @@ function ResetConfirmModal({
   );
 }
 
-// ═══════════════════════════════════════════
-// نافذة تعديل البيانات
-// ═══════════════════════════════════════════
-
 function EditAgentModal({
   user,
   onClose,
@@ -1358,7 +1384,6 @@ function EditAgentModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validate()) return;
-
     setSaving(true);
     try {
       const now = Date.now();
@@ -1392,11 +1417,7 @@ function EditAgentModal({
         byName: "مدير العمليات",
         at: now,
         target: form.code,
-        details: {
-          type: "edit_agent",
-          oldCode: user.code,
-          newCode: form.code,
-        },
+        details: { type: "edit_agent" },
       });
 
       toast.success("تم تحديث البيانات");
@@ -1414,12 +1435,12 @@ function EditAgentModal({
       style={{
         position: "fixed",
         inset: 0,
-        backgroundColor: "rgba(0, 0, 0, 0.75)",
+        backgroundColor: "rgba(0, 0, 0, 0.85)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
         padding: "1rem",
-        zIndex: 100,
+        zIndex: 99999,
         direction: "rtl",
         overflowY: "auto",
       }}
@@ -1434,8 +1455,9 @@ function EditAgentModal({
           padding: "1.5rem",
           width: "100%",
           maxWidth: "440px",
-          boxShadow: "0 20px 60px rgba(0, 0, 0, 0.6)",
           margin: "auto",
+          position: "relative",
+          zIndex: 100000,
         }}
       >
         <div
@@ -1639,7 +1661,6 @@ function EditField({
             color: C.danger,
             margin: "0.25rem 0 0 0",
             fontWeight: "700",
-            fontFamily: "'IBM Plex Sans Arabic', sans-serif",
           }}
         >
           {error}
@@ -1662,10 +1683,6 @@ const modalInputStyle: React.CSSProperties = {
   boxSizing: "border-box",
   fontFamily: "'IBM Plex Sans Arabic', sans-serif",
 };
-
-// ═══════════════════════════════════════════
-// مكونات مساعدة
-// ═══════════════════════════════════════════
 
 function Section({
   title,
@@ -1777,17 +1794,13 @@ function formatTime(timestamp: number): string {
   });
 }
 
-function getTimeAgo(timestamp: number): string {
-  const now = Date.now();
-  const diff = now - timestamp;
-  const seconds = Math.floor(diff / 1000);
-  const minutes = Math.floor(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-
-  if (seconds < 60) return "الآن";
-  if (minutes < 60) return `قبل ${minutes} د`;
-  if (hours < 24) return `قبل ${hours} س`;
-  if (days < 7) return `قبل ${days} ي`;
-  return new Date(timestamp).toLocaleDateString("ar-IQ");
+function formatFullTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleString("ar-IQ", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 }
