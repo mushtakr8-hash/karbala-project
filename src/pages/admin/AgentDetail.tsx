@@ -62,7 +62,7 @@ const C = {
   warning: "var(--warning)",
 };
 
-const ONLINE_TIMEOUT_MS = 2 * 60 * 1000;
+const ONLINE_TIMEOUT_MS = 5 * 1000;
 
 export default function AgentDetail() {
   const { code } = useParams<{ code: string }>();

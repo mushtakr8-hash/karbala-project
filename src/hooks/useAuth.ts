@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { getUser, addAuditLog, generateId } from "../services/firestore";
 import { db } from "../firebase/config";
-import { doc, onSnapshot, setDoc, updateDoc, getDoc } from "firebase/firestore";
+import { doc, onSnapshot, setDoc, updateDoc } from "firebase/firestore";
 import {
   saveUserLocal,
   saveSettingLocal,
@@ -19,7 +19,7 @@ import type { User, UserRole, Session } from "../types";
 
 const ADMIN_SECRET_CODE = "1129";
 const STORAGE_KEY = "karbala_current_user";
-const HEARTBEAT_INTERVAL = 5000; // كل 5 ثواني (أسرع)
+const HEARTBEAT_INTERVAL = 3000; // ⚡ 3 ثواني بدل 5
 
 interface AuthState {
   user: User | null;
@@ -68,13 +68,10 @@ async function closeOldSessions(code: string): Promise<void> {
 // ═══════════════════════════════════════════
 // دالة: إغلاق الجلسة نهائياً
 // ═══════════════════════════════════════════
-async function closeCurrentSession(
-  user: User
-): Promise<number> {
+async function closeCurrentSession(user: User): Promise<number> {
   const now = Date.now();
   let sessionSeconds = 0;
 
-  // 1. إغلاق الجلسة
   try {
     const activeSession = await getActiveSessionLocal(user.code);
     if (activeSession && !activeSession.logoutAt) {
@@ -148,7 +145,6 @@ export const useAuth = create<AuthState>((set, get) => ({
         return false;
       }
 
-      // ⚡ إغلاق أي جلسة قديمة أولاً
       await closeOldSessions(code);
 
       const now = Date.now();
@@ -163,7 +159,6 @@ export const useAuth = create<AuthState>((set, get) => ({
 
       await saveUserLocal(updatedUser);
 
-      // ⚡ جلسة جديدة
       const sessionId = generateId("session");
       const newSession: Session = {
         id: sessionId,
@@ -373,7 +368,6 @@ export const useAuth = create<AuthState>((set, get) => ({
             : freshUser;
 
         if (freshUser.role === "agent") {
-          // ⚡ إغلاق أي جلسة قديمة أولاً
           await closeOldSessions(freshUser.code);
 
           await saveUserLocal(updatedUser);
@@ -437,7 +431,7 @@ export const useAuth = create<AuthState>((set, get) => ({
 }));
 
 // ═══════════════════════════════════════════
-// Heartbeat — كل 5 ثواني
+// Heartbeat — كل 3 ثواني
 // ═══════════════════════════════════════════
 function startHeartbeat(code: string): void {
   if (heartbeatInterval !== null) {
@@ -473,7 +467,6 @@ async function sendHeartbeat(code: string): Promise<void> {
 // صفحات الويب: pagehide / pageshow / beforeunload
 // ═══════════════════════════════════════════
 if (typeof window !== "undefined") {
-  // 1. عند إخفاء الصفحة (تصغير التطبيق / سحب للخلف)
   window.addEventListener("pagehide", () => {
     const state = useAuth.getState();
     if (state.user && state.user.role === "agent") {
@@ -505,7 +498,6 @@ if (typeof window !== "undefined") {
     }
   });
 
-  // 2. عند عودة الصفحة
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) {
       const state = useAuth.getState();
@@ -515,7 +507,6 @@ if (typeof window !== "undefined") {
     }
   });
 
-  // 3. عند إغلاق التاب
   window.addEventListener("beforeunload", () => {
     const state = useAuth.getState();
     if (state.user && state.user.role === "agent") {
@@ -547,7 +538,6 @@ if (typeof window !== "undefined") {
     }
   });
 
-  // 4. نبضة عند العودة للصفحة
   document.addEventListener("visibilitychange", () => {
     const state = useAuth.getState();
     if (state.user && state.user.role === "agent") {

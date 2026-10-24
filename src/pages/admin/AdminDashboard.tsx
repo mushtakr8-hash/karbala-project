@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
 import { subscribeToCases, subscribeToUsers } from "../../services/firestore";
@@ -44,8 +44,8 @@ const C = {
   warning: "var(--warning)",
 };
 
-// ⚡ وقت المهلة للمتصل (دقيقتان)
-const ONLINE_TIMEOUT_MS = 2 * 60 * 1000;
+// ⚡ 5 ثواني — عشان "متصل" يظهر فوراً ويتحدث
+const ONLINE_TIMEOUT_MS = 5 * 1000;
 
 const BELONGING_LABELS: Record<BelongingType, string> = {
   mobile: "موبايل",
@@ -60,34 +60,18 @@ const BELONGING_LABELS: Record<BelongingType, string> = {
   other: "أخرى",
 };
 
-function BelongingIcon({
-  type,
-  size = 20,
-}: {
-  type?: BelongingType;
-  size?: number;
-}) {
+function BelongingIcon({ type, size = 20 }: { type?: BelongingType; size?: number }) {
   switch (type) {
-    case "mobile":
-      return <Smartphone size={size} />;
-    case "bag":
-      return <Briefcase size={size} />;
-    case "id_card":
-      return <CreditCard size={size} />;
-    case "wallet":
-      return <Wallet size={size} />;
-    case "keys":
-      return <Key size={size} />;
-    case "glasses":
-      return <Glasses size={size} />;
-    case "watch":
-      return <Watch size={size} />;
-    case "documents":
-      return <FileCheck size={size} />;
-    case "clothes":
-      return <Shirt size={size} />;
-    default:
-      return <Box size={size} />;
+    case "mobile": return <Smartphone size={size} />;
+    case "bag": return <Briefcase size={size} />;
+    case "id_card": return <CreditCard size={size} />;
+    case "wallet": return <Wallet size={size} />;
+    case "keys": return <Key size={size} />;
+    case "glasses": return <Glasses size={size} />;
+    case "watch": return <Watch size={size} />;
+    case "documents": return <FileCheck size={size} />;
+    case "clothes": return <Shirt size={size} />;
+    default: return <Box size={size} />;
   }
 }
 
@@ -99,7 +83,7 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [, setTick] = useState(0);
 
-  // ⚡ نبضة كل ثانية — لتحديث العدّاد الحي
+  // ⚡ نبضة كل ثانية — لتحديث العدّاد الحي + lastSeenAt
   useEffect(() => {
     const interval = window.setInterval(() => setTick((t) => t + 1), 1000);
     return () => clearInterval(interval);
@@ -131,25 +115,23 @@ export default function AdminDashboard() {
     };
   }, []);
 
-  // ⚡ دالة: هل العنصر متصل الآن فعلاً؟
-  const isAgentOnline = (user: User): boolean => {
+  // ⚡ دالة: هل العنصر متصل الآن؟ (آخر نبضة أقل من 5 ثواني)
+  const isAgentOnline = useCallback((user: User): boolean => {
     if (user.role !== "agent") return false;
     if (user.status !== "online") return false;
     if (!user.lastSeenAt) return false;
     return Date.now() - user.lastSeenAt < ONLINE_TIMEOUT_MS;
-  };
+  }, []);
 
-  // ⚡ دالة: حساب الوقت الحي
-  const getLiveSeconds = (user: User): number => {
+  // ⚡ دالة: الوقت الحي
+  const getLiveSeconds = useCallback((user: User): number => {
     const accumulated = user.accumulatedSeconds || 0;
-
     if (!isAgentOnline(user) || !user.currentSessionStart) {
       return accumulated;
     }
-
     const current = Math.floor((Date.now() - user.currentSessionStart) / 1000);
     return accumulated + current;
-  };
+  }, [isAgentOnline]);
 
   const stats = useMemo(() => {
     const deliveredCases = cases.filter((c) => {
@@ -170,7 +152,6 @@ export default function AdminDashboard() {
     );
     const personCases = activeCases.filter((c) => c.category === "person");
 
-    // ⚡ نقاط حقيقية: نشط خلال آخر دقيقتين
     const onlineAgents = users.filter((u) => isAgentOnline(u));
     const allAgents = users.filter((u) => u.role === "agent");
 
@@ -186,8 +167,7 @@ export default function AdminDashboard() {
       onlineAgents: onlineAgents.length,
       offlineAgents: allAgents.length - onlineAgents.length,
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cases, users]);
+  }, [cases, users, isAgentOnline]);
 
   const recentCases = useMemo(() => {
     return [...cases].sort((a, b) => b.reportedAt - a.reportedAt).slice(0, 5);
@@ -354,9 +334,7 @@ export default function AdminDashboard() {
           ) : recentCases.length === 0 ? (
             <EmptyState text="لا توجد حالات بعد" />
           ) : (
-            <div
-              style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}
-            >
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
               {recentCases.map((c) => (
                 <RecentCaseRow
                   key={c.id}
@@ -378,9 +356,7 @@ export default function AdminDashboard() {
           ) : recentBelongings.length === 0 ? (
             <EmptyState text="لا توجد مفقودات بعد" />
           ) : (
-            <div
-              style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}
-            >
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
               {recentBelongings.map((c) => (
                 <RecentCaseRow
                   key={c.id}
@@ -400,9 +376,7 @@ export default function AdminDashboard() {
           {recentAgents.length === 0 ? (
             <EmptyState text="لا يوجد عناصر بعد" />
           ) : (
-            <div
-              style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}
-            >
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
               {recentAgents.map((u) => (
                 <RecentAgentRow
                   key={u.code}
@@ -675,34 +649,20 @@ function RecentCaseRow({
           }}
         >
           {caseData.currentPillar && (
-            <span
-              style={{ display: "flex", alignItems: "center", gap: "0.15rem" }}
-            >
+            <span style={{ display: "flex", alignItems: "center", gap: "0.15rem" }}>
               <MapPin size={10} />
-              <span
-                style={{
-                  maxWidth: "120px",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
+              <span style={{ maxWidth: "120px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {caseData.currentPillar}
               </span>
             </span>
           )}
-          <span
-            style={{ display: "flex", alignItems: "center", gap: "0.15rem" }}
-          >
+          <span style={{ display: "flex", alignItems: "center", gap: "0.15rem" }}>
             <Clock size={10} />
             {getTimeAgo(caseData.reportedAt)}
           </span>
         </div>
       </div>
-      <span
-        style={{ fontSize: "0.6rem", fontWeight: "800", color: C.gold }}
-        dir="ltr"
-      >
+      <span style={{ fontSize: "0.6rem", fontWeight: "800", color: C.gold }} dir="ltr">
         {caseData.caseNumber}
       </span>
     </button>
@@ -731,12 +691,8 @@ function RecentAgentRow({
         gap: "0.6rem",
         padding: "0.5rem",
         borderRadius: "8px",
-        backgroundColor: isOnline
-          ? "rgba(16, 185, 129, 0.08)"
-          : "rgba(201, 162, 39, 0.05)",
-        border: isOnline
-          ? "1px solid rgba(16, 185, 129, 0.4)"
-          : `1px solid ${C.border}`,
+        backgroundColor: isOnline ? "rgba(16, 185, 129, 0.08)" : "rgba(201, 162, 39, 0.05)",
+        border: isOnline ? "1px solid rgba(16, 185, 129, 0.4)" : `1px solid ${C.border}`,
         cursor: "pointer",
         width: "100%",
         textAlign: "right",
@@ -748,20 +704,17 @@ function RecentAgentRow({
           width: "32px",
           height: "32px",
           borderRadius: "8px",
-          backgroundColor: isOnline
-            ? "rgba(16, 185, 129, 0.2)"
-            : "rgba(100, 116, 139, 0.15)",
-          border: `2px solid ${
-            isOnline ? "#10B981" : "rgba(100, 116, 139, 0.4)"
-          }`,
+          backgroundColor: isOnline ? "rgba(16, 185, 129, 0.2)" : "rgba(100, 116, 139, 0.15)",
+          border: `2px solid ${isOnline ? "#10B981" : "rgba(100, 116, 139, 0.4)"}`,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           color: isOnline ? C.success : C.textMuted,
           flexShrink: 0,
+          fontSize: "1rem",
         }}
       >
-        <UserIcon size={16} />
+        {isOnline ? "😀" : "😔"}
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <p
@@ -800,12 +753,8 @@ function RecentAgentRow({
           color: isOnline ? C.success : C.textMuted,
           padding: "0.15rem 0.5rem",
           borderRadius: "999px",
-          backgroundColor: isOnline
-            ? "rgba(16, 185, 129, 0.2)"
-            : "rgba(100, 116, 139, 0.15)",
-          border: `1px solid ${
-            isOnline ? "rgba(16, 185, 129, 0.5)" : "rgba(100, 116, 139, 0.3)"
-          }`,
+          backgroundColor: isOnline ? "rgba(16, 185, 129, 0.2)" : "rgba(100, 116, 139, 0.15)",
+          border: `1px solid ${isOnline ? "rgba(16, 185, 129, 0.5)" : "rgba(100, 116, 139, 0.3)"}`,
           flexShrink: 0,
         }}
       >
