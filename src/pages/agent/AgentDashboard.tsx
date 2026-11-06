@@ -9,8 +9,13 @@ import {
   ChevronLeft,
   BookOpen,
   Clock,
+  ScanFace,
 } from "lucide-react";
 import { useState, useEffect } from "react";
+import FaceMatchModal from "../../components/common/FaceMatchModal";
+// ملاحظة: نحتاج للوصول لكل الحالات لجلب المطابقات
+import { subscribeToCases } from "../../services/firestore";
+import type { Case } from "../../types";
 
 const C = {
   bgCard: "var(--bg-card)",
@@ -41,9 +46,21 @@ export default function AgentDashboard() {
   const navigate = useNavigate();
   const [, setTick] = useState(0);
 
+  // ⚡ حالات المطابقة
+  const [isFaceMatchOpen, setIsFaceMatchOpen] = useState(false);
+  const [allCases, setAllCases] = useState<Case[]>([]);
+
   useEffect(() => {
     const interval = window.setInterval(() => setTick((t) => t + 1), 1000);
     return () => clearInterval(interval);
+  }, []);
+
+  // ⚡ جلب الحالات
+  useEffect(() => {
+    const unsubscribe = subscribeToCases((cases) => {
+      setAllCases(cases);
+    });
+    return () => unsubscribe();
   }, []);
 
   const menuItems = [
@@ -53,6 +70,13 @@ export default function AgentDashboard() {
       subtitle: "بلاغ فقدان أو عثور",
       iconColor: C.danger,
       onClick: () => navigate("/agent/report"),
+    },
+    {
+      icon: ScanFace,
+      title: "المطابقة الذكية",
+      subtitle: "التقط صورة وطابقها مع الحالات",
+      iconColor: C.gold,
+      onClick: () => setIsFaceMatchOpen(true),
     },
     {
       icon: Search,
@@ -392,6 +416,13 @@ export default function AgentDashboard() {
           إشارة الموقع كل 5 دقائق إلى غرفة السيطرة.
         </p>
       </div>
+
+      {/* ⚡ إضافة نافذة المطابقة للعنصر */}
+      <FaceMatchModal
+        isOpen={isFaceMatchOpen}
+        onClose={() => setIsFaceMatchOpen(false)}
+        allCases={allCases}
+      />
     </AgentLayout>
   );
 }

@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import AgentLayout from "../../components/agent/AgentLayout";
 import toast from "react-hot-toast";
+import imageCompression from "browser-image-compression";
 import {
   generateId,
   incrementCaseCounter,
@@ -49,6 +50,8 @@ import {
   Heart,
   Plus,
   Trash2,
+  Camera,
+  Upload,
 } from "lucide-react";
 
 const C = {
@@ -119,6 +122,12 @@ export default function ReportCase() {
 
   const [category, setCategory] = useState<CaseCategory>("person");
 
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
+  const [isCompressing, setIsCompressing] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [isCameraOn, setIsCameraOn] = useState(false);
+
   const [form, setForm] = useState({
     type: "lost" as CaseType,
     fullName: "",
@@ -138,6 +147,97 @@ export default function ReportCase() {
   ]);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const processImage = async (file: File | string) => {
+    setIsCompressing(true);
+    try {
+      let fileToCompress: File;
+      if (typeof file === "string") {
+        const res = await fetch(file);
+        const blob = await res.blob();
+        fileToCompress = new File([blob], "capture.jpg", { type: "image/jpeg" });
+      } else {
+        fileToCompress = file;
+      }
+
+      const options = {
+        maxSizeMB: 0.2,
+        maxWidthOrHeight: 600,
+        useWebWorker: false, // ⚡ تم إيقافها لتجنب التعليق
+      };
+
+      const compressedFile = await imageCompression(fileToCompress, options);
+      
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        setPhotoDataUrl(e.target?.result as string);
+        setIsCompressing(false);
+      };
+      reader.readAsDataURL(compressedFile);
+    } catch (error) {
+      console.error(error);
+      toast.error("فشل في معالجة الصورة");
+      setIsCompressing(false);
+    }
+  };
+
+  const startCamera = async () => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast.error("الكاميرا غير مدعومة في هذا المتصفح. استخدم الرفع من الاستديو.");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        video: { facingMode: "environment" } 
+      });
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        setIsCameraOn(true);
+      }
+    } catch (err: any) {
+      console.error("Camera error:", err);
+      if (err.name === 'NotAllowedError') {
+        toast.error("تم رفض صلاحية الكاميرا. يرجى السماح بها من إعدادات المتصفح.");
+      } else if (err.name === 'NotFoundError') {
+        toast.error("لا توجد كاميرا متاحة.");
+      } else {
+        toast.error("لا يمكن الوصول للكاميرا. تأكد من استخدام HTTPS.");
+      }
+    }
+  };
+
+  const stopCamera = () => {
+    if (videoRef.current && videoRef.current.srcObject) {
+      const stream = videoRef.current.srcObject as MediaStream;
+      stream.getTracks().forEach((track) => track.stop());
+      videoRef.current.srcObject = null;
+    }
+    setIsCameraOn(false);
+  };
+
+  const capturePhoto = async () => {
+    if (videoRef.current) {
+      const canvas = document.createElement("canvas");
+      canvas.width = videoRef.current.videoWidth;
+      canvas.height = videoRef.current.videoHeight;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(videoRef.current, 0, 0);
+        const dataUrl = canvas.toDataURL("image/jpeg");
+        stopCamera();
+        await processImage(dataUrl);
+      }
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      await processImage(file);
+    }
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
 
   const getLocation = async () => {
     if (!navigator.geolocation) {
@@ -256,6 +356,7 @@ export default function ReportCase() {
         },
         status: "active",
         updatedAt: Date.now(),
+        photoDataUrl: photoDataUrl || undefined,
       };
 
       if (category === "person") {
@@ -285,7 +386,6 @@ export default function ReportCase() {
       await saveCaseLocal(newCase);
       await queueCaseCreate(newCase);
 
-      // ⚡ إرسال الإشعارات (للمركزية + كل العناصر)
       try {
         const allUsers = await getAllUsers();
 
@@ -294,7 +394,6 @@ export default function ReportCase() {
             ? newCase.fullName || "بدون اسم"
             : newCase.ownerName || "مفقودات";
 
-        // 1. إشعار للمركزية (الأدمن)
         await createNotification(
           buildCaseCreatedNotification({
             toUserId: "admin",
@@ -309,7 +408,6 @@ export default function ReportCase() {
           })
         );
 
-        // 2. إشعار لكل العناصر الآخرين
         const otherAgents = allUsers.filter(
           (u) =>
             u.role === "agent" &&
@@ -407,6 +505,130 @@ export default function ReportCase() {
             <span>مفقودات</span>
           </button>
         </div>
+
+        <Section title="صورة الحالة" icon={<Camera size={20} />}>
+          {!photoDataUrl && !isCameraOn && (
+            <div style={{ display: "flex", gap: "0.65rem" }}>
+              <button
+                type="button"
+                onClick={startCamera}
+                style={{
+                  flex: 1,
+                  padding: "0.85rem",
+                  borderRadius: "10px",
+                  border: `2px dashed ${C.border}`,
+                  backgroundColor: C.bgSecondary,
+                  color: C.textPrimary,
+                  cursor: "pointer",
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: "0.4rem",
+                  fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+                  fontWeight: "700",
+                  fontSize: "0.85rem",
+                }}
+              >
+                <Camera size={28} color={C.gold} />
+                التقاط صورة
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                style={{
+                  flex: 1,
+                  padding: "0.85rem",
+                  borderRadius: "10px",
+                  border: `2px dashed ${C.border}`,
+                  backgroundColor: C.bgSecondary,
+                  color: C.textPrimary,
+                  cursor: "pointer",
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: "0.4rem",
+                  fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+                  fontWeight: "700",
+                  fontSize: "0.85rem",
+                }}
+              >
+                <Upload size={28} color={C.gold} />
+                رفع من الاستديو
+              </button>
+              <input
+                type="file"
+                accept="image/*"
+                ref={fileInputRef}
+                onChange={handleFileUpload}
+                style={{ display: "none" }}
+              />
+            </div>
+          )}
+
+          {isCameraOn && (
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "0.75rem" }}>
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                style={{ width: "100%", maxWidth: "300px", borderRadius: "12px", transform: "scaleX(-1)" }}
+              />
+              <div style={{ display: "flex", gap: "0.5rem" }}>
+                <button
+                  type="button"
+                  onClick={capturePhoto}
+                  style={{ padding: "0.6rem 1.5rem", borderRadius: "8px", background: C.success, color: "white", border: "none", cursor: "pointer", fontWeight: "bold" }}
+                >
+                  التقاط
+                </button>
+                <button
+                  type="button"
+                  onClick={stopCamera}
+                  style={{ padding: "0.6rem 1.5rem", borderRadius: "8px", background: C.danger, color: "white", border: "none", cursor: "pointer", fontWeight: "bold" }}
+                >
+                  إلغاء
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isCompressing && (
+            <p style={{ textAlign: "center", color: C.gold, fontWeight: "bold" }}>جارٍ معالجة الصورة...</p>
+          )}
+
+          {photoDataUrl && (
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "0.75rem" }}>
+              <div style={{ position: "relative" }}>
+                <img
+                  src={photoDataUrl}
+                  alt="معاينة"
+                  style={{ width: "120px", height: "120px", objectFit: "cover", borderRadius: "12px", border: `2px solid ${C.gold}` }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setPhotoDataUrl(null)}
+                  style={{
+                    position: "absolute",
+                    top: "-8px",
+                    left: "-8px",
+                    background: C.danger,
+                    border: "none",
+                    borderRadius: "50%",
+                    width: "24px",
+                    height: "24px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                    color: "white",
+                  }}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+        </Section>
 
         <div
           style={{
@@ -907,7 +1129,7 @@ export default function ReportCase() {
           </button>
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || isCompressing}
             style={{
               flex: 2,
               padding: "0.9rem",
@@ -917,8 +1139,8 @@ export default function ReportCase() {
               border: "none",
               background: `linear-gradient(135deg, ${C.goldLight} 0%, ${C.gold} 100%)`,
               color: "#0A1420",
-              cursor: submitting ? "not-allowed" : "pointer",
-              opacity: submitting ? 0.6 : 1,
+              cursor: submitting || isCompressing ? "not-allowed" : "pointer",
+              opacity: submitting || isCompressing ? 0.6 : 1,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",

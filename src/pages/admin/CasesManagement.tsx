@@ -32,7 +32,10 @@ import {
   Shirt,
   Box,
   Filter,
+  ScanFace,
 } from "lucide-react";
+import FaceMatchModal from "../../components/common/FaceMatchModal";
+import ImageViewer from "../../components/common/ImageViewer";
 
 const C = {
   bgCard: "var(--bg-card)",
@@ -81,26 +84,16 @@ export function BelongingIcon({
   size?: number;
 }) {
   switch (type) {
-    case "mobile":
-      return <Smartphone size={size} />;
-    case "bag":
-      return <Briefcase size={size} />;
-    case "id_card":
-      return <CreditCard size={size} />;
-    case "wallet":
-      return <Wallet size={size} />;
-    case "keys":
-      return <Key size={size} />;
-    case "glasses":
-      return <Glasses size={size} />;
-    case "watch":
-      return <Watch size={size} />;
-    case "documents":
-      return <FileCheck size={size} />;
-    case "clothes":
-      return <Shirt size={size} />;
-    default:
-      return <Box size={size} />;
+    case "mobile": return <Smartphone size={size} />;
+    case "bag": return <Briefcase size={size} />;
+    case "id_card": return <CreditCard size={size} />;
+    case "wallet": return <Wallet size={size} />;
+    case "keys": return <Key size={size} />;
+    case "glasses": return <Glasses size={size} />;
+    case "watch": return <Watch size={size} />;
+    case "documents": return <FileCheck size={size} />;
+    case "clothes": return <Shirt size={size} />;
+    default: return <Box size={size} />;
   }
 }
 
@@ -118,10 +111,11 @@ export default function CasesManagement() {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
 
-  const [selectedAgentCode, setSelectedAgentCode] = useState<string | null>(
-    null
-  );
+  const [selectedAgentCode, setSelectedAgentCode] = useState<string | null>(null);
   const [showAgentMenu, setShowAgentMenu] = useState(false);
+
+  const [isFaceMatchOpen, setIsFaceMatchOpen] = useState(false);
+  const [viewerImage, setViewerImage] = useState<string | null>(null);
 
   const urlFilter = (searchParams.get("filter") as FilterType) || "all";
   const [filter, setFilter] = useState<FilterType>(urlFilter);
@@ -154,14 +148,12 @@ export default function CasesManagement() {
 
   const agentsWithCases = useMemo(() => {
     const agentCounts = new Map<string, number>();
-
     cases.forEach((c) => {
       const code = safeStr(c.reportedBy);
       if (code) {
         agentCounts.set(code, (agentCounts.get(code) || 0) + 1);
       }
     });
-
     return users
       .filter((u) => u.role === "agent")
       .map((u) => ({
@@ -181,31 +173,21 @@ export default function CasesManagement() {
 
   const filteredCases = useMemo(() => {
     let result = cases;
-
     if (selectedAgentCode) {
-      result = result.filter(
-        (c) => safeStr(c.reportedBy) === selectedAgentCode
-      );
+      result = result.filter((c) => safeStr(c.reportedBy) === selectedAgentCode);
     }
-
     if (filter === "person") {
       result = result.filter((c) => c.category === "person");
     } else if (filter === "belonging") {
       result = result.filter((c) => c.category === "belonging");
     } else if (filter === "lost") {
-      result = result.filter(
-        (c) => c.type === "lost" && c.status !== "delivered"
-      );
+      result = result.filter((c) => c.type === "lost" && c.status !== "delivered");
     } else if (filter === "found") {
-      result = result.filter(
-        (c) => c.type === "found" && c.status !== "delivered"
-      );
+      result = result.filter((c) => c.type === "found" && c.status !== "delivered");
     } else if (filter === "delivered") {
       result = result.filter((c) => c.status === "delivered");
     } else if (filter === "urgent") {
-      result = result.filter(
-        (c) => c.priority === "urgent" && c.status !== "delivered"
-      );
+      result = result.filter((c) => c.priority === "urgent" && c.status !== "delivered");
     }
 
     if (query.trim()) {
@@ -216,7 +198,6 @@ export default function CasesManagement() {
         const caseNumber = safeStr(c.caseNumber).toLowerCase();
         const province = safeStr(c.province).toLowerCase();
         const currentPillar = safeStr(c.currentPillar).toLowerCase();
-
         return (
           fullName.includes(q) ||
           ownerName.includes(q) ||
@@ -226,7 +207,6 @@ export default function CasesManagement() {
         );
       });
     }
-
     return result.sort((a, b) => b.reportedAt - a.reportedAt);
   }, [cases, query, filter, selectedAgentCode]);
 
@@ -281,28 +261,50 @@ export default function CasesManagement() {
             إدارة الحالات
           </h1>
 
-          {/* ⚡ زر إضافة حالة — رجع لمكانه الأصلي */}
-          <button
-            onClick={() => navigate("/admin/cases/add")}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "0.5rem",
-              padding: "0.7rem 1.25rem",
-              borderRadius: "10px",
-              border: "none",
-              background: `linear-gradient(135deg, ${C.goldLight} 0%, ${C.gold} 100%)`,
-              color: "#0A1420",
-              fontWeight: "800",
-              fontSize: "0.85rem",
-              cursor: "pointer",
-              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-              boxShadow: "0 4px 16px rgba(201, 162, 39, 0.3)",
-            }}
-          >
-            <Plus size={18} />
-            إضافة حالة
-          </button>
+          <div style={{ display: "flex", gap: "0.5rem" }}>
+            <button
+              onClick={() => setIsFaceMatchOpen(true)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "0.5rem",
+                padding: "0.7rem 1.25rem",
+                borderRadius: "10px",
+                border: `2px solid ${C.info}`,
+                backgroundColor: "transparent",
+                color: C.info,
+                fontWeight: "800",
+                fontSize: "0.85rem",
+                cursor: "pointer",
+                fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+              }}
+            >
+              <ScanFace size={18} />
+              المطابقة الذكية
+            </button>
+
+            <button
+              onClick={() => navigate("/admin/cases/add")}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "0.5rem",
+                padding: "0.7rem 1.25rem",
+                borderRadius: "10px",
+                border: "none",
+                background: `linear-gradient(135deg, ${C.goldLight} 0%, ${C.gold} 100%)`,
+                color: "#0A1420",
+                fontWeight: "800",
+                fontSize: "0.85rem",
+                cursor: "pointer",
+                fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+                boxShadow: "0 4px 16px rgba(201, 162, 39, 0.3)",
+              }}
+            >
+              <Plus size={18} />
+              إضافة حالة
+            </button>
+          </div>
         </div>
 
         <p
@@ -521,12 +523,12 @@ export default function CasesManagement() {
                 c.reportedByName
               }
               onClick={() => navigate(`/admin/cases/${c.id}`)}
+              onViewImage={(img) => setViewerImage(img)}
             />
           ))}
         </div>
       )}
 
-      {/* ⚡ Popup اختيار العنصر */}
       {showAgentMenu && (
         <div
           onClick={() => setShowAgentMenu(false)}
@@ -756,18 +758,30 @@ export default function CasesManagement() {
           </div>
         </div>
       )}
+
+      <FaceMatchModal
+        isOpen={isFaceMatchOpen}
+        onClose={() => setIsFaceMatchOpen(false)}
+        allCases={cases}
+      />
+
+      <ImageViewer
+        isOpen={!!viewerImage}
+        imageUrl={viewerImage}
+        onClose={() => setViewerImage(null)}
+      />
     </AdminLayout>
   );
-}
-
-function CaseCard({
+}function CaseCard({
   caseData,
   reporterName,
   onClick,
+  onViewImage,
 }: {
   caseData: Case;
   reporterName: string;
   onClick: () => void;
+  onViewImage: (url: string) => void;
 }) {
   const isLost = caseData.type === "lost";
   const isDelivered = caseData.status === "delivered";
@@ -775,11 +789,7 @@ function CaseCard({
 
   const typeColor = isDelivered ? C.info : isLost ? C.danger : C.success;
   const typeLabel = isDelivered ? "تم التسليم" : isLost ? "فقدان" : "عثور";
-  const TypeIcon = isDelivered
-    ? CheckCircle2
-    : isLost
-    ? AlertCircle
-    : CheckCircle2;
+  const TypeIcon = isDelivered ? CheckCircle2 : isLost ? AlertCircle : CheckCircle2;
 
   const primaryTitle = isBelonging
     ? BELONGING_LABELS[caseData.belongingType || "other"]
@@ -820,30 +830,42 @@ function CaseCard({
           marginBottom: "0.75rem",
         }}
       >
-        <div
-          style={{
-            width: "46px",
-            height: "46px",
-            borderRadius: "12px",
-            backgroundColor: isBelonging
-              ? "rgba(59, 130, 246, 0.15)"
-              : `${typeColor}20`,
-            border: isBelonging
-              ? `2px solid rgba(59, 130, 246, 0.5)`
-              : `2px solid ${typeColor}60`,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            color: isBelonging ? C.info : typeColor,
-            flexShrink: 0,
-          }}
-        >
-          {isBelonging ? (
-            <BelongingIcon type={caseData.belongingType} size={22} />
-          ) : (
-            <TypeIcon size={20} />
-          )}
-        </div>
+        {caseData.photoDataUrl ? (
+          <img
+            src={caseData.photoDataUrl}
+            alt="صورة"
+            onClick={(e) => {
+              e.stopPropagation();
+              onViewImage(caseData.photoDataUrl!);
+            }}
+            style={{
+              width: "46px",
+              height: "46px",
+              borderRadius: "12px",
+              objectFit: "cover",
+              cursor: "zoom-in",
+              border: `2px solid ${typeColor}60`,
+              flexShrink: 0,
+            }}
+          />
+        ) : (
+          <div
+            style={{
+              width: "46px",
+              height: "46px",
+              borderRadius: "12px",
+              backgroundColor: isBelonging ? "rgba(59, 130, 246, 0.15)" : `${typeColor}20`,
+              border: isBelonging ? `2px solid rgba(59, 130, 246, 0.5)` : `2px solid ${typeColor}60`,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: isBelonging ? C.info : typeColor,
+              flexShrink: 0,
+            }}
+          >
+            {isBelonging ? <BelongingIcon type={caseData.belongingType} size={22} /> : <TypeIcon size={20} />}
+          </div>
+        )}
 
         <div style={{ flex: 1, minWidth: 0 }}>
           <h3
