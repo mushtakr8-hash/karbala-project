@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
 import {
@@ -12,6 +12,7 @@ import {
 import { getCaseLocal, saveCaseLocal } from "../../offline/db";
 import type { Case, Gender, HealthStatus, CasePriority, BelongingType } from "../../types";
 import toast from "react-hot-toast";
+import imageCompression from "browser-image-compression";
 import {
   User as UserIcon,
   MapPin,
@@ -42,6 +43,8 @@ import {
   Shirt,
   Box,
   Heart,
+  Camera,
+  Upload,
 } from "lucide-react";
 
 const C = {
@@ -91,6 +94,13 @@ export default function AdminCaseDetail() {
   const [showDeliveryModal, setShowDeliveryModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
 
+  // ⚡ حالات الصورة الجديدة
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
+  const [isCompressing, setIsCompressing] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [isCameraOn, setIsCameraOn] = useState(false);
+
   useEffect(() => {
     const load = async () => {
       if (!id) return;
@@ -119,6 +129,96 @@ export default function AdminCaseDetail() {
 
     load();
   }, [id]);
+
+  // ⚡ دوال الصورة الجديدة
+  const processImage = async (file: File | string) => {
+    setIsCompressing(true);
+    try {
+      let fileToCompress: File;
+      if (typeof file === "string") {
+        const res = await fetch(file);
+        const blob = await res.blob();
+        fileToCompress = new File([blob], "capture.jpg", { type: "image/jpeg" });
+      } else {
+        fileToCompress = file;
+      }
+
+      const options = {
+        maxSizeMB: 0.2,
+        maxWidthOrHeight: 600,
+        useWebWorker: false,
+      };
+
+      const compressedFile = await imageCompression(fileToCompress, options);
+      
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        const base64 = e.target?.result as string;
+        setPhotoDataUrl(base64);
+        setIsCompressing(false);
+
+        // ⚡ حفظ الصورة فوراً في قاعدة البيانات
+        if (caseData) {
+          await updateCase(caseData.id, { photoDataUrl: base64 });
+          setCaseData({ ...caseData, photoDataUrl: base64 });
+          toast.success("تمت إضافة الصورة بنجاح");
+        }
+      };
+      reader.readAsDataURL(compressedFile);
+    } catch (error) {
+      console.error(error);
+      toast.error("فشل في معالجة الصورة");
+      setIsCompressing(false);
+    }
+  };
+
+  const startCamera = async () => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast.error("الكاميرا غير مدعومة في هذا المتصفح.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        setIsCameraOn(true);
+      }
+    } catch (err: any) {
+      toast.error("لا يمكن الوصول للكاميرا.");
+    }
+  };
+
+  const stopCamera = () => {
+    if (videoRef.current && videoRef.current.srcObject) {
+      const stream = videoRef.current.srcObject as MediaStream;
+      stream.getTracks().forEach((track) => track.stop());
+      videoRef.current.srcObject = null;
+    }
+    setIsCameraOn(false);
+  };
+
+  const capturePhoto = async () => {
+    if (videoRef.current) {
+      const canvas = document.createElement("canvas");
+      canvas.width = videoRef.current.videoWidth;
+      canvas.height = videoRef.current.videoHeight;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(videoRef.current, 0, 0);
+        const dataUrl = canvas.toDataURL("image/jpeg");
+        stopCamera();
+        await processImage(dataUrl);
+      }
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      await processImage(file);
+    }
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
 
   const copyCaseInfo = async () => {
     if (!caseData) return;
@@ -222,14 +322,7 @@ ${caseData.status === "delivered" && caseData.delivery ? `✅ تم التسلي�
   if (loading) {
     return (
       <AdminLayout showBack>
-        <div
-          style={{
-            textAlign: "center",
-            padding: "3rem",
-            color: C.textMuted,
-            fontWeight: "700",
-          }}
-        >
+        <div style={{ textAlign: "center", padding: "3rem", color: C.textMuted, fontWeight: "700" }}>
           جارٍ التحميل...
         </div>
       </AdminLayout>
@@ -239,36 +332,10 @@ ${caseData.status === "delivered" && caseData.delivery ? `✅ تم التسلي�
   if (!caseData) {
     return (
       <AdminLayout showBack>
-        <div
-          style={{
-            textAlign: "center",
-            padding: "3rem 1rem",
-            backgroundColor: C.bgCard,
-            border: `2px dashed ${C.border}`,
-            borderRadius: "12px",
-          }}
-        >
-          <AlertCircle
-            size={48}
-            style={{ color: C.textMuted, marginBottom: "1rem" }}
-          />
-          <h2 style={{ color: C.textPrimary, fontWeight: "800" }}>
-            الحالة غير موجودة
-          </h2>
-          <button
-            onClick={() => navigate("/admin/cases")}
-            style={{
-              marginTop: "1rem",
-              padding: "0.7rem 1.5rem",
-              borderRadius: "10px",
-              border: "none",
-              background: `linear-gradient(135deg, ${C.goldLight} 0%, ${C.gold} 100%)`,
-              color: "#0A1420",
-              fontWeight: "800",
-              cursor: "pointer",
-              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-            }}
-          >
+        <div style={{ textAlign: "center", padding: "3rem 1rem", backgroundColor: C.bgCard, border: `2px dashed ${C.border}`, borderRadius: "12px" }}>
+          <AlertCircle size={48} style={{ color: C.textMuted, marginBottom: "1rem" }} />
+          <h2 style={{ color: C.textPrimary, fontWeight: "800" }}>الحالة غير موجودة</h2>
+          <button onClick={() => navigate("/admin/cases")} style={{ marginTop: "1rem", padding: "0.7rem 1.5rem", borderRadius: "10px", border: "none", background: `linear-gradient(135deg, ${C.goldLight} 0%, ${C.gold} 100%)`, color: "#0A1420", fontWeight: "800", cursor: "pointer", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
             العودة للحالات
           </button>
         </div>
@@ -287,242 +354,69 @@ ${caseData.status === "delivered" && caseData.delivery ? `✅ تم التسلي�
 
   return (
     <AdminLayout showBack>
-      <div
-        style={{
-          backgroundColor: C.bgCard,
-          border: `2px solid ${typeColor}`,
-          borderRadius: "12px",
-          padding: "1.25rem",
-          marginBottom: "1rem",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "0.5rem",
-            marginBottom: "0.75rem",
-            flexWrap: "wrap",
-          }}
-        >
+      <div style={{ backgroundColor: C.bgCard, border: `2px solid ${typeColor}`, borderRadius: "12px", padding: "1.25rem", marginBottom: "1rem" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", marginBottom: "0.75rem", flexWrap: "wrap" }}>
           <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
-            <span
-              style={{
-                fontSize: "0.75rem",
-                fontWeight: "800",
-                color: typeColor,
-                padding: "0.3rem 0.75rem",
-                borderRadius: "999px",
-                backgroundColor: `${typeColor}20`,
-                border: `1px solid ${typeColor}40`,
-              }}
-            >
+            <span style={{ fontSize: "0.75rem", fontWeight: "800", color: typeColor, padding: "0.3rem 0.75rem", borderRadius: "999px", backgroundColor: `${typeColor}20`, border: `1px solid ${typeColor}40` }}>
               {typeLabel}
             </span>
-            <span
-              style={{
-                fontSize: "0.75rem",
-                fontWeight: "800",
-                color: categoryColor,
-                padding: "0.3rem 0.75rem",
-                borderRadius: "999px",
-                backgroundColor: `${categoryColor}20`,
-                border: `1px solid ${categoryColor}40`,
-                display: "flex",
-                alignItems: "center",
-                gap: "0.25rem",
-              }}
-            >
+            <span style={{ fontSize: "0.75rem", fontWeight: "800", color: categoryColor, padding: "0.3rem 0.75rem", borderRadius: "999px", backgroundColor: `${categoryColor}20`, border: `1px solid ${categoryColor}40`, display: "flex", alignItems: "center", gap: "0.25rem" }}>
               {isBelonging ? <Package size={12} /> : <UserIcon size={12} />}
               {categoryLabel}
             </span>
           </div>
-          <span
-            style={{
-              fontSize: "0.85rem",
-              fontWeight: "800",
-              color: C.gold,
-              letterSpacing: "0.05em",
-            }}
-            dir="ltr"
-          >
+          <span style={{ fontSize: "0.85rem", fontWeight: "800", color: C.gold, letterSpacing: "0.05em" }} dir="ltr">
             {caseData.caseNumber}
           </span>
         </div>
 
         {caseData.reportedByEmployeeId && (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "0.4rem",
-              marginBottom: "0.5rem",
-            }}
-          >
+          <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", marginBottom: "0.5rem" }}>
             <BadgeCheck size={14} style={{ color: C.gold }} />
-            <span
-              style={{
-                fontSize: "0.68rem",
-                color: C.gold,
-                fontWeight: "800",
-                letterSpacing: "0.05em",
-              }}
-              dir="ltr"
-            >
+            <span style={{ fontSize: "0.68rem", color: C.gold, fontWeight: "800", letterSpacing: "0.05em" }} dir="ltr">
               {caseData.reportedByEmployeeId}
             </span>
           </div>
         )}
 
-        <h1
-          style={{
-            fontSize: "1.35rem",
-            fontWeight: "800",
-            color: C.textPrimary,
-            margin: 0,
-            marginBottom: "0.5rem",
-          }}
-        >
-          {isBelonging
-            ? getBelongingLabel(caseData.belongingType)
-            : caseData.fullName || "بدون اسم"}
+        <h1 style={{ fontSize: "1.35rem", fontWeight: "800", color: C.textPrimary, margin: 0, marginBottom: "0.5rem" }}>
+          {isBelonging ? getBelongingLabel(caseData.belongingType) : caseData.fullName || "بدون اسم"}
         </h1>
 
         {isBelonging && caseData.ownerName && (
-          <p
-            style={{
-              fontSize: "0.85rem",
-              color: C.textSecondary,
-              margin: 0,
-              marginBottom: "0.5rem",
-              fontWeight: "600",
-            }}
-          >
+          <p style={{ fontSize: "0.85rem", color: C.textSecondary, margin: 0, marginBottom: "0.5rem", fontWeight: "600" }}>
             صاحب الشيء: <strong style={{ color: C.textPrimary }}>{caseData.ownerName}</strong>
           </p>
         )}
 
         {caseData.priority === "urgent" && !isDelivered && (
-          <span
-            style={{
-              fontSize: "0.7rem",
-              fontWeight: "800",
-              color: "#FFFFFF",
-              padding: "0.2rem 0.6rem",
-              borderRadius: "999px",
-              backgroundColor: C.danger,
-            }}
-          >
+          <span style={{ fontSize: "0.7rem", fontWeight: "800", color: "#FFFFFF", padding: "0.2rem 0.6rem", borderRadius: "999px", backgroundColor: C.danger }}>
             ⚠ عاجل
           </span>
         )}
 
-        <div
-          style={{
-            display: "flex",
-            gap: "0.5rem",
-            marginTop: "0.85rem",
-            flexWrap: "wrap",
-          }}
-        >
-          <button
-            onClick={copyCaseInfo}
-            style={{
-              flex: 1,
-              minWidth: "100px",
-              padding: "0.7rem 0.9rem",
-              borderRadius: "10px",
-              fontWeight: "800",
-              fontSize: "0.78rem",
-              border: `2px solid ${C.info}`,
-              backgroundColor: "rgba(59, 130, 246, 0.1)",
-              color: C.info,
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: "0.4rem",
-              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-            }}
-          >
+        <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.85rem", flexWrap: "wrap" }}>
+          <button onClick={copyCaseInfo} style={{ flex: 1, minWidth: "100px", padding: "0.7rem 0.9rem", borderRadius: "10px", fontWeight: "800", fontSize: "0.78rem", border: `2px solid ${C.info}`, backgroundColor: "rgba(59, 130, 246, 0.1)", color: C.info, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "0.4rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
             <Copy size={16} />
             نسخ
           </button>
 
           {!isDelivered && (
-            <button
-              onClick={() => setShowEditModal(true)}
-              style={{
-                flex: 1,
-                minWidth: "100px",
-                padding: "0.7rem 0.9rem",
-                borderRadius: "10px",
-                fontWeight: "800",
-                fontSize: "0.78rem",
-                border: `2px solid ${C.gold}`,
-                backgroundColor: "rgba(201, 162, 39, 0.1)",
-                color: C.gold,
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "0.4rem",
-                fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-              }}
-            >
+            <button onClick={() => setShowEditModal(true)} style={{ flex: 1, minWidth: "100px", padding: "0.7rem 0.9rem", borderRadius: "10px", fontWeight: "800", fontSize: "0.78rem", border: `2px solid ${C.gold}`, backgroundColor: "rgba(201, 162, 39, 0.1)", color: C.gold, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "0.4rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
               <Edit3 size={16} />
               تعديل
             </button>
           )}
 
           {!isDelivered && (
-            <button
-              onClick={() => setShowDeliveryModal(true)}
-              style={{
-                flex: 1,
-                minWidth: "120px",
-                padding: "0.7rem 0.9rem",
-                borderRadius: "10px",
-                fontWeight: "800",
-                fontSize: "0.78rem",
-                border: "none",
-                background: `linear-gradient(135deg, ${C.goldLight} 0%, ${C.gold} 100%)`,
-                color: "#0A1420",
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "0.4rem",
-                fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-              }}
-            >
+            <button onClick={() => setShowDeliveryModal(true)} style={{ flex: 1, minWidth: "120px", padding: "0.7rem 0.9rem", borderRadius: "10px", fontWeight: "800", fontSize: "0.78rem", border: "none", background: `linear-gradient(135deg, ${C.goldLight} 0%, ${C.gold} 100%)`, color: "#0A1420", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "0.4rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
               <CheckCircle2 size={16} />
               تسليم
             </button>
           )}
 
           {!isDelivered && (
-            <button
-              onClick={handleDelete}
-              disabled={saving}
-              style={{
-                padding: "0.7rem 0.9rem",
-                borderRadius: "10px",
-                fontWeight: "800",
-                fontSize: "0.78rem",
-                border: `2px solid ${C.danger}`,
-                backgroundColor: "rgba(220, 38, 38, 0.1)",
-                color: C.danger,
-                cursor: saving ? "not-allowed" : "pointer",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "0.4rem",
-                fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-                opacity: saving ? 0.6 : 1,
-              }}
-            >
+            <button onClick={handleDelete} disabled={saving} style={{ padding: "0.7rem 0.9rem", borderRadius: "10px", fontWeight: "800", fontSize: "0.78rem", border: `2px solid ${C.danger}`, backgroundColor: "rgba(220, 38, 38, 0.1)", color: C.danger, cursor: saving ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "0.4rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif", opacity: saving ? 0.6 : 1 }}>
               <Trash2 size={16} />
               حذف
             </button>
@@ -530,61 +424,61 @@ ${caseData.status === "delivered" && caseData.delivery ? `✅ تم التسلي�
         </div>
 
         {isDelivered && (
-          <div
-            style={{
-              marginTop: "0.85rem",
-              padding: "0.6rem 0.85rem",
-              borderRadius: "10px",
-              backgroundColor: "rgba(16, 185, 129, 0.1)",
-              border: `1px solid ${C.success}`,
-              display: "flex",
-              alignItems: "center",
-              gap: "0.5rem",
-              fontSize: "0.8rem",
-              color: C.success,
-              fontWeight: "700",
-            }}
-          >
+          <div style={{ marginTop: "0.85rem", padding: "0.6rem 0.85rem", borderRadius: "10px", backgroundColor: "rgba(16, 185, 129, 0.1)", border: `1px solid ${C.success}`, display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.8rem", color: C.success, fontWeight: "700" }}>
             <CheckCircle2 size={16} />
             تم تسليم هذه الحالة بنجاح
           </div>
         )}
       </div>
 
+      {/* ⚡ قسم إضافة الصورة (يظهر فقط إذا لم توجد صورة) */}
+      {!caseData.photoDataUrl && !isCameraOn && !isCompressing && (
+        <div style={{ backgroundColor: C.bgCard, border: `2px dashed ${C.border}`, borderRadius: "12px", padding: "1rem", marginBottom: "1rem" }}>
+          <h3 style={{ fontSize: "0.95rem", fontWeight: "800", color: C.textPrimary, margin: 0, marginBottom: "0.85rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <Camera size={18} style={{ color: C.gold }} />
+            إضافة صورة للحالة
+          </h3>
+          <div style={{ display: "flex", gap: "0.65rem" }}>
+            <button type="button" onClick={startCamera} style={{ flex: 1, padding: "0.85rem", borderRadius: "10px", border: `2px solid ${C.border}`, backgroundColor: C.bgSecondary, color: C.textPrimary, cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.4rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif", fontWeight: "700", fontSize: "0.85rem" }}>
+              <Camera size={28} color={C.gold} />
+              التقاط صورة
+            </button>
+            <button type="button" onClick={() => fileInputRef.current?.click()} style={{ flex: 1, padding: "0.85rem", borderRadius: "10px", border: `2px solid ${C.border}`, backgroundColor: C.bgSecondary, color: C.textPrimary, cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.4rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif", fontWeight: "700", fontSize: "0.85rem" }}>
+              <Upload size={28} color={C.gold} />
+              رفع من الاستديو
+            </button>
+            <input type="file" accept="image/*" ref={fileInputRef} onChange={handleFileUpload} style={{ display: "none" }} />
+          </div>
+        </div>
+      )}
+
+      {isCameraOn && (
+        <div style={{ backgroundColor: C.bgCard, border: `2px solid ${C.gold}`, borderRadius: "12px", padding: "1rem", marginBottom: "1rem", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.75rem" }}>
+          <video ref={videoRef} autoPlay playsInline style={{ width: "100%", maxWidth: "300px", borderRadius: "12px", transform: "scaleX(-1)" }} />
+          <div style={{ display: "flex", gap: "0.5rem" }}>
+            <button type="button" onClick={capturePhoto} style={{ padding: "0.6rem 1.5rem", borderRadius: "8px", background: C.success, color: "white", border: "none", cursor: "pointer", fontWeight: "bold" }}>التقاط</button>
+            <button type="button" onClick={stopCamera} style={{ padding: "0.6rem 1.5rem", borderRadius: "8px", background: C.danger, color: "white", border: "none", cursor: "pointer", fontWeight: "bold" }}>إلغاء</button>
+          </div>
+        </div>
+      )}
+
+      {isCompressing && (
+        <div style={{ backgroundColor: C.bgCard, border: `2px solid ${C.gold}`, borderRadius: "12px", padding: "1rem", marginBottom: "1rem", textAlign: "center" }}>
+          <p style={{ color: C.gold, fontWeight: "bold", margin: 0 }}>جارٍ معالجة الصورة...</p>
+        </div>
+      )}
+
       {isBelonging ? (
         <>
           <Section title="تفاصيل الشيء" icon={<Package size={18} />}>
-            <InfoRow
-              icon={<Box size={14} />}
-              label="نوع الشيء"
-              value={getBelongingLabel(caseData.belongingType)}
-            />
-            <InfoRow
-              icon={<UserIcon size={14} />}
-              label="صاحب الشيء"
-              value={caseData.ownerName || "غير محدد"}
-            />
-            {caseData.ownerPhone && (
-              <InfoRow
-                icon={<Phone size={14} />}
-                label="هاتف المالك"
-                value={caseData.ownerPhone}
-                mono
-              />
-            )}
+            <InfoRow icon={<Box size={14} />} label="نوع الشيء" value={getBelongingLabel(caseData.belongingType)} />
+            <InfoRow icon={<UserIcon size={14} />} label="صاحب الشيء" value={caseData.ownerName || "غير محدد"} />
+            {caseData.ownerPhone && <InfoRow icon={<Phone size={14} />} label="هاتف المالك" value={caseData.ownerPhone} mono />}
           </Section>
 
           {caseData.description && (
             <Section title="الوصف والملاحظات" icon={<FileText size={18} />}>
-              <p
-                style={{
-                  fontSize: "0.9rem",
-                  color: C.textPrimary,
-                  margin: 0,
-                  lineHeight: "1.7",
-                  whiteSpace: "pre-wrap",
-                }}
-              >
+              <p style={{ fontSize: "0.9rem", color: C.textPrimary, margin: 0, lineHeight: "1.7", whiteSpace: "pre-wrap" }}>
                 {caseData.description}
               </p>
             </Section>
@@ -593,39 +487,15 @@ ${caseData.status === "delivered" && caseData.delivery ? `✅ تم التسلي�
       ) : (
         <>
           <Section title="المعلومات الأساسية" icon={<UserIcon size={18} />}>
-            <InfoRow
-              icon={<UserIcon size={14} />}
-              label="العمر"
-              value={`${caseData.age || "غير محدد"} سنة`}
-            />
-            <InfoRow
-              icon={<Info size={14} />}
-              label="الجنس"
-              value={caseData.gender === "male" ? "ذكر" : "أنثى"}
-            />
-            <InfoRow
-              icon={<MapPin size={14} />}
-              label="السكن"
-              value={caseData.province || "غير محدد"}
-            />
-            <InfoRow
-              icon={<Heart size={14} />}
-              label="الحالة الصحية"
-              value={getHealthLabel(caseData.healthStatus)}
-            />
+            <InfoRow icon={<UserIcon size={14} />} label="العمر" value={`${caseData.age || "غير محدد"} سنة`} />
+            <InfoRow icon={<Info size={14} />} label="الجنس" value={caseData.gender === "male" ? "ذكر" : "أنثى"} />
+            <InfoRow icon={<MapPin size={14} />} label="السكن" value={caseData.province || "غير محدد"} />
+            <InfoRow icon={<Heart size={14} />} label="الحالة الصحية" value={getHealthLabel(caseData.healthStatus)} />
           </Section>
 
           {caseData.description && (
             <Section title="الوصف والملاحظات" icon={<FileText size={18} />}>
-              <p
-                style={{
-                  fontSize: "0.9rem",
-                  color: C.textPrimary,
-                  margin: 0,
-                  lineHeight: "1.7",
-                  whiteSpace: "pre-wrap",
-                }}
-              >
+              <p style={{ fontSize: "0.9rem", color: C.textPrimary, margin: 0, lineHeight: "1.7", whiteSpace: "pre-wrap" }}>
                 {caseData.description}
               </p>
             </Section>
@@ -634,124 +504,49 @@ ${caseData.status === "delivered" && caseData.delivery ? `✅ تم التسلي�
       )}
 
       <Section title="المكان" icon={<MapPin size={18} />}>
-        <InfoRow
-          icon={<MapPin size={14} />}
-          label="الموقع"
-          value={caseData.currentPillar || "غير محدد"}
-        />
+        <InfoRow icon={<MapPin size={14} />} label="الموقع" value={caseData.currentPillar || "غير محدد"} />
         {caseData.reportedLocation.lat !== 0 && (
-          <InfoRow
-            icon={<MapPin size={14} />}
-            label="الإحداثيات"
-            value={`${caseData.reportedLocation.lat.toFixed(
-              4
-            )}, ${caseData.reportedLocation.lng.toFixed(4)}`}
-            mono
-          />
+          <InfoRow icon={<MapPin size={14} />} label="الإحداثيات" value={`${caseData.reportedLocation.lat.toFixed(4)}, ${caseData.reportedLocation.lng.toFixed(4)}`} mono />
         )}
       </Section>
 
       <Section title="تفاصيل التسجيل" icon={<Clock size={18} />}>
-        <InfoRow
-          icon={<BadgeCheck size={14} />}
-          label="رمز العنصر"
-          value={caseData.reportedByEmployeeId || "بدون رمز"}
-          mono
-        />
-        <InfoRow
-          icon={<Calendar size={14} />}
-          label="التاريخ"
-          value={new Date(caseData.reportedAt).toLocaleString("ar-IQ")}
-        />
+        <InfoRow icon={<BadgeCheck size={14} />} label="رمز العنصر" value={caseData.reportedByEmployeeId || "بدون رمز"} mono />
+        <InfoRow icon={<Calendar size={14} />} label="التاريخ" value={new Date(caseData.reportedAt).toLocaleString("ar-IQ")} />
       </Section>
 
       {isDelivered && caseData.delivery && (
         <Section title="معلومات التسليم" icon={<CheckCircle2 size={18} />}>
-          <InfoRow
-            icon={<UserIcon size={14} />}
-            label="المستلم"
-            value={caseData.delivery.receiverName}
-          />
-          <InfoRow
-            icon={<Info size={14} />}
-            label="صلة القرابة"
-            value={caseData.delivery.relation}
-          />
-          <InfoRow
-            icon={<Phone size={14} />}
-            label="الهاتف"
-            value={caseData.delivery.receiverPhone}
-            mono
-          />
-          <InfoRow
-            icon={<Calendar size={14} />}
-            label="تاريخ التسليم"
-            value={new Date(caseData.delivery.deliveredAt).toLocaleString(
-              "ar-IQ"
-            )}
-          />
+          <InfoRow icon={<UserIcon size={14} />} label="المستلم" value={caseData.delivery.receiverName} />
+          <InfoRow icon={<Info size={14} />} label="صلة القرابة" value={caseData.delivery.relation} />
+          <InfoRow icon={<Phone size={14} />} label="الهاتف" value={caseData.delivery.receiverPhone} mono />
+          <InfoRow icon={<Calendar size={14} />} label="تاريخ التسليم" value={new Date(caseData.delivery.deliveredAt).toLocaleString("ar-IQ")} />
           {caseData.delivery.deliveredByEmployeeId && (
-            <InfoRow
-              icon={<BadgeCheck size={14} />}
-              label="رمز من سلّم"
-              value={caseData.delivery.deliveredByEmployeeId}
-              mono
-            />
+            <InfoRow icon={<BadgeCheck size={14} />} label="رمز من سلّم" value={caseData.delivery.deliveredByEmployeeId} mono />
           )}
           {caseData.delivery.notes && (
-            <InfoRow
-              icon={<FileText size={14} />}
-              label="ملاحظات"
-              value={caseData.delivery.notes}
-            />
+            <InfoRow icon={<FileText size={14} />} label="ملاحظات" value={caseData.delivery.notes} />
           )}
         </Section>
       )}
 
       {showDeliveryModal && (
-        <DeliveryModal
-          caseData={caseData}
-          onClose={() => setShowDeliveryModal(false)}
-          onSave={(updated) => {
-            setCaseData(updated);
-            setShowDeliveryModal(false);
-          }}
-        />
+        <DeliveryModal caseData={caseData} onClose={() => setShowDeliveryModal(false)} onSave={(updated) => { setCaseData(updated); setShowDeliveryModal(false); }} />
       )}
 
       {showEditModal && (
-        <EditModal
-          caseData={caseData}
-          onClose={() => setShowEditModal(false)}
-          onSave={(updated) => {
-            setCaseData(updated);
-            setShowEditModal(false);
-          }}
-        />
+        <EditModal caseData={caseData} onClose={() => setShowEditModal(false)} onSave={(updated) => { setCaseData(updated); setShowEditModal(false); }} />
       )}
     </AdminLayout>
   );
 }
 
 // ═══════════════════════════════════════════
-// نافذة التسليم — مُصلحة ضد undefined
+// نافذة التسليم
 // ═══════════════════════════════════════════
 
-function DeliveryModal({
-  caseData,
-  onClose,
-  onSave,
-}: {
-  caseData: Case;
-  onClose: () => void;
-  onSave: (updated: Case) => void;
-}) {
-  const [form, setForm] = useState({
-    receiverName: "",
-    relation: "",
-    receiverPhone: "",
-    notes: "",
-  });
+function DeliveryModal({ caseData, onClose, onSave }: { caseData: Case; onClose: () => void; onSave: (updated: Case) => void; }) {
+  const [form, setForm] = useState({ receiverName: "", relation: "", receiverPhone: "", notes: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
@@ -761,8 +556,7 @@ function DeliveryModal({
     const e: Record<string, string> = {};
     if (!form.receiverName.trim()) e.receiverName = "اسم المستلم مطلوب";
     if (!form.relation.trim()) e.relation = "صلة القرابة مطلوبة";
-    if (!/^\d{11}$/.test(form.receiverPhone))
-      e.receiverPhone = "رقم الهاتف يجب أن يكون 11 رقماً";
+    if (!/^\d{11}$/.test(form.receiverPhone)) e.receiverPhone = "رقم الهاتف يجب أن يكون 11 رقماً";
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -774,8 +568,6 @@ function DeliveryModal({
     setSaving(true);
     try {
       const now = Date.now();
-
-      // ⚡ بناء كائن التسليم بدون undefined
       const deliveryInfo: Record<string, unknown> = {
         receiverName: form.receiverName.trim(),
         relation: form.relation.trim(),
@@ -785,43 +577,15 @@ function DeliveryModal({
         deliveredByEmployeeId: "ADMIN",
         deliveredAt: now,
       };
+      if (form.notes.trim()) deliveryInfo.notes = form.notes.trim();
 
-      // ⚡ إضافة notes فقط إذا كانت موجودة
-      if (form.notes.trim()) {
-        deliveryInfo.notes = form.notes.trim();
-      }
+      const success = await updateCase(caseData.id, { status: "delivered", delivery: deliveryInfo as Case["delivery"] });
+      if (!success) throw new Error("فشل التحديث");
 
-      // ⚡ استخدام updateCase المحصّنة
-      const success = await updateCase(caseData.id, {
-        status: "delivered",
-        delivery: deliveryInfo as Case["delivery"],
-      });
-
-      if (!success) {
-        throw new Error("فشل التحديث");
-      }
-
-      const updatedCase: Case = {
-        ...caseData,
-        status: "delivered",
-        delivery: deliveryInfo as Case["delivery"],
-        updatedAt: now,
-      };
-
+      const updatedCase: Case = { ...caseData, status: "delivered", delivery: deliveryInfo as Case["delivery"], updatedAt: now };
       await saveCaseLocal(updatedCase);
 
-      await addAuditLog({
-        id: generateId("log"),
-        action: "deliver_case",
-        by: "admin",
-        byName: "مدير العمليات",
-        at: now,
-        target: caseData.id,
-        details: {
-          caseNumber: caseData.caseNumber,
-          receiverName: form.receiverName,
-        },
-      });
+      await addAuditLog({ id: generateId("log"), action: "deliver_case", by: "admin", byName: "مدير العمليات", at: now, target: caseData.id, details: { caseNumber: caseData.caseNumber, receiverName: form.receiverName } });
 
       toast.success("تم تسليم الحالة");
       onSave(updatedCase);
@@ -835,125 +599,31 @@ function DeliveryModal({
 
   return (
     <ModalShell onClose={onClose} borderColor={C.success}>
-      <ModalHeader
-        icon={<CheckCircle2 size={22} style={{ color: C.success }} />}
-        title={isBelonging ? "تسليم المفقودات" : "تسليم الحالة"}
-        onClose={onClose}
-      />
-
-      <div
-        style={{
-          backgroundColor: "rgba(201, 162, 39, 0.08)",
-          border: `1px solid ${C.border}`,
-          borderRadius: "10px",
-          padding: "0.75rem",
-          marginBottom: "1.25rem",
-        }}
-      >
-        <p
-          style={{
-            fontSize: "1rem",
-            fontWeight: "800",
-            color: C.textPrimary,
-            margin: 0,
-          }}
-        >
-          {isBelonging
-            ? getBelongingLabel(caseData.belongingType)
-            : caseData.fullName || "بدون اسم"}
+      <ModalHeader icon={<CheckCircle2 size={22} style={{ color: C.success }} />} title={isBelonging ? "تسليم المفقودات" : "تسليم الحالة"} onClose={onClose} />
+      <div style={{ backgroundColor: "rgba(201, 162, 39, 0.08)", border: `1px solid ${C.border}`, borderRadius: "10px", padding: "0.75rem", marginBottom: "1.25rem" }}>
+        <p style={{ fontSize: "1rem", fontWeight: "800", color: C.textPrimary, margin: 0 }}>
+          {isBelonging ? getBelongingLabel(caseData.belongingType) : caseData.fullName || "بدون اسم"}
         </p>
         {isBelonging && caseData.ownerName && (
-          <p
-            style={{
-              fontSize: "0.75rem",
-              color: C.textSecondary,
-              margin: "0.2rem 0 0 0",
-              fontWeight: "600",
-            }}
-          >
-            المالك: {caseData.ownerName}
-          </p>
+          <p style={{ fontSize: "0.75rem", color: C.textSecondary, margin: "0.2rem 0 0 0", fontWeight: "600" }}>المالك: {caseData.ownerName}</p>
         )}
-        <p
-          style={{
-            fontSize: "0.7rem",
-            color: C.gold,
-            margin: "0.2rem 0 0 0",
-            fontWeight: "800",
-          }}
-          dir="ltr"
-        >
-          {caseData.caseNumber}
-        </p>
+        <p style={{ fontSize: "0.7rem", color: C.gold, margin: "0.2rem 0 0 0", fontWeight: "800" }} dir="ltr">{caseData.caseNumber}</p>
       </div>
 
-      <form
-        onSubmit={handleSubmit}
-        style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
-      >
-        <Field
-          label={isBelonging ? "اسم مستلم الشيء" : "اسم المستلم"}
-          error={errors.receiverName}
-          required
-        >
-          <input
-            type="text"
-            value={form.receiverName}
-            onChange={(e) =>
-              setForm({ ...form, receiverName: e.target.value })
-            }
-            placeholder="مثال: أحمد علي حسين"
-            style={inputStyle}
-          />
+      <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+        <Field label={isBelonging ? "اسم مستلم الشيء" : "اسم المستلم"} error={errors.receiverName} required>
+          <input type="text" value={form.receiverName} onChange={(e) => setForm({ ...form, receiverName: e.target.value })} placeholder="مثال: أحمد علي حسين" style={inputStyle} />
         </Field>
-
-        <Field
-          label={isBelonging ? "صلة القرابة بالمالك" : "صلة القرابة"}
-          error={errors.relation}
-          required
-        >
-          <input
-            type="text"
-            value={form.relation}
-            onChange={(e) => setForm({ ...form, relation: e.target.value })}
-            placeholder="مثال: أخ، والد، عم"
-            style={inputStyle}
-          />
+        <Field label={isBelonging ? "صلة القرابة بالمالك" : "صلة القرابة"} error={errors.relation} required>
+          <input type="text" value={form.relation} onChange={(e) => setForm({ ...form, relation: e.target.value })} placeholder="مثال: أخ، والد، عم" style={inputStyle} />
         </Field>
-
         <Field label="رقم الهاتف (11 رقم)" error={errors.receiverPhone} required>
-          <input
-            type="tel"
-            inputMode="numeric"
-            maxLength={11}
-            value={form.receiverPhone}
-            onChange={(e) =>
-              setForm({
-                ...form,
-                receiverPhone: e.target.value.replace(/\D/g, ""),
-              })
-            }
-            placeholder="07XXXXXXXXX"
-            dir="ltr"
-            style={inputStyle}
-          />
+          <input type="tel" inputMode="numeric" maxLength={11} value={form.receiverPhone} onChange={(e) => setForm({ ...form, receiverPhone: e.target.value.replace(/\D/g, "") })} placeholder="07XXXXXXXXX" dir="ltr" style={inputStyle} />
         </Field>
-
         <Field label="ملاحظات (اختياري)">
-          <textarea
-            value={form.notes}
-            onChange={(e) => setForm({ ...form, notes: e.target.value })}
-            rows={2}
-            style={{ ...inputStyle, resize: "vertical", minHeight: "60px" }}
-          />
+          <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} rows={2} style={{ ...inputStyle, resize: "vertical", minHeight: "60px" }} />
         </Field>
-
-        <ModalButtons
-          onCancel={onClose}
-          submitLabel="تأكيد التسليم"
-          saving={saving}
-          variant="success"
-        />
+        <ModalButtons onCancel={onClose} submitLabel="تأكيد التسليم" saving={saving} variant="success" />
       </form>
     </ModalShell>
   );
@@ -963,15 +633,7 @@ function DeliveryModal({
 // نافذة التعديل
 // ═══════════════════════════════════════════
 
-function EditModal({
-  caseData,
-  onClose,
-  onSave,
-}: {
-  caseData: Case;
-  onClose: () => void;
-  onSave: (updated: Case) => void;
-}) {
+function EditModal({ caseData, onClose, onSave }: { caseData: Case; onClose: () => void; onSave: (updated: Case) => void; }) {
   const isBelonging = caseData.category === "belonging";
 
   const [form, setForm] = useState({
@@ -993,16 +655,13 @@ function EditModal({
 
   const validate = (): boolean => {
     const e: Record<string, string> = {};
-
     if (isBelonging) {
       if (!form.ownerName.trim()) e.ownerName = "اسم صاحب الشيء مطلوب";
     } else {
       if (!form.fullName.trim()) e.fullName = "الاسم مطلوب";
-      if (!form.age || Number(form.age) < 1 || Number(form.age) > 120)
-        e.age = "العمر غير صحيح";
+      if (!form.age || Number(form.age) < 1 || Number(form.age) > 120) e.age = "العمر غير صحيح";
       if (!form.province.trim()) e.province = "السكن مطلوب";
     }
-
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -1014,21 +673,12 @@ function EditModal({
     setSaving(true);
     try {
       const now = Date.now();
-
-      const updates: Record<string, unknown> = {
-        type: form.type,
-        currentPillar: form.currentPillar.trim(),
-        description: form.description.trim(),
-        priority: form.priority,
-        updatedAt: now,
-      };
+      const updates: Record<string, unknown> = { type: form.type, currentPillar: form.currentPillar.trim(), description: form.description.trim(), priority: form.priority, updatedAt: now };
 
       if (isBelonging) {
         updates.belongingType = form.belongingType;
         updates.ownerName = form.ownerName.trim();
-        if (form.ownerPhone.trim()) {
-          updates.ownerPhone = form.ownerPhone.trim();
-        }
+        if (form.ownerPhone.trim()) updates.ownerPhone = form.ownerPhone.trim();
         updates.fullName = form.ownerName.trim();
       } else {
         updates.fullName = form.fullName.trim();
@@ -1039,23 +689,12 @@ function EditModal({
       }
 
       const success = await updateCase(caseData.id, updates as Partial<Case>);
-
-      if (!success) {
-        throw new Error("فشل التحديث");
-      }
+      if (!success) throw new Error("فشل التحديث");
 
       const updatedCase: Case = { ...caseData, ...updates } as Case;
       await saveCaseLocal(updatedCase);
 
-      await addAuditLog({
-        id: generateId("log"),
-        action: "update_case",
-        by: "admin",
-        byName: "مدير العمليات",
-        at: now,
-        target: caseData.id,
-        details: { caseNumber: caseData.caseNumber },
-      });
+      await addAuditLog({ id: generateId("log"), action: "update_case", by: "admin", byName: "مدير العمليات", at: now, target: caseData.id, details: { caseNumber: caseData.caseNumber } });
 
       toast.success("تم تحديث الحالة");
       onSave(updatedCase);
@@ -1069,108 +708,23 @@ function EditModal({
 
   return (
     <ModalShell onClose={onClose} borderColor={C.gold}>
-      <ModalHeader
-        icon={<Edit3 size={22} style={{ color: C.gold }} />}
-        title={isBelonging ? "تعديل المفقودات" : "تعديل الحالة"}
-        onClose={onClose}
-      />
+      <ModalHeader icon={<Edit3 size={22} style={{ color: C.gold }} />} title={isBelonging ? "تعديل المفقودات" : "تعديل الحالة"} onClose={onClose} />
 
-      <form
-        onSubmit={handleSubmit}
-        style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
-      >
+      <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
         <div style={{ display: "flex", gap: "0.5rem" }}>
-          <button
-            type="button"
-            onClick={() => setForm({ ...form, type: "lost" })}
-            style={{
-              flex: 1,
-              padding: "0.7rem",
-              borderRadius: "10px",
-              fontWeight: "800",
-              fontSize: "0.85rem",
-              border:
-                form.type === "lost"
-                  ? `2px solid ${C.danger}`
-                  : `2px solid ${C.border}`,
-              backgroundColor:
-                form.type === "lost" ? "rgba(220, 38, 38, 0.15)" : "transparent",
-              color: form.type === "lost" ? C.danger : C.textSecondary,
-              cursor: "pointer",
-              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-            }}
-          >
+          <button type="button" onClick={() => setForm({ ...form, type: "lost" })} style={{ flex: 1, padding: "0.7rem", borderRadius: "10px", fontWeight: "800", fontSize: "0.85rem", border: form.type === "lost" ? `2px solid ${C.danger}` : `2px solid ${C.border}`, backgroundColor: form.type === "lost" ? "rgba(220, 38, 38, 0.15)" : "transparent", color: form.type === "lost" ? C.danger : C.textSecondary, cursor: "pointer", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
             فقدان
           </button>
-          <button
-            type="button"
-            onClick={() => setForm({ ...form, type: "found" })}
-            style={{
-              flex: 1,
-              padding: "0.7rem",
-              borderRadius: "10px",
-              fontWeight: "800",
-              fontSize: "0.85rem",
-              border:
-                form.type === "found"
-                  ? `2px solid ${C.success}`
-                  : `2px solid ${C.border}`,
-              backgroundColor:
-                form.type === "found"
-                  ? "rgba(16, 185, 129, 0.15)"
-                  : "transparent",
-              color: form.type === "found" ? C.success : C.textSecondary,
-              cursor: "pointer",
-              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-            }}
-          >
+          <button type="button" onClick={() => setForm({ ...form, type: "found" })} style={{ flex: 1, padding: "0.7rem", borderRadius: "10px", fontWeight: "800", fontSize: "0.85rem", border: form.type === "found" ? `2px solid ${C.success}` : `2px solid ${C.border}`, backgroundColor: form.type === "found" ? "rgba(16, 185, 129, 0.15)" : "transparent", color: form.type === "found" ? C.success : C.textSecondary, cursor: "pointer", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
             عثور
           </button>
         </div>
 
         {isBelonging && (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(80px, 1fr))",
-              gap: "0.4rem",
-            }}
-          >
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(80px, 1fr))", gap: "0.4rem" }}>
             {BELONGING_TYPES.map((b) => (
-              <button
-                key={b.key}
-                type="button"
-                onClick={() => setForm({ ...form, belongingType: b.key })}
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                  gap: "0.25rem",
-                  padding: "0.55rem 0.3rem",
-                  borderRadius: "8px",
-                  fontWeight: "700",
-                  fontSize: "0.68rem",
-                  cursor: "pointer",
-                  border:
-                    form.belongingType === b.key
-                      ? `2px solid ${C.info}`
-                      : `2px solid ${C.border}`,
-                  backgroundColor:
-                    form.belongingType === b.key
-                      ? "rgba(59, 130, 246, 0.15)"
-                      : "transparent",
-                  color:
-                    form.belongingType === b.key ? C.info : C.textSecondary,
-                  fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-                }}
-              >
-                <span
-                  style={{
-                    color: form.belongingType === b.key ? C.info : C.gold,
-                  }}
-                >
-                  {b.icon}
-                </span>
+              <button key={b.key} type="button" onClick={() => setForm({ ...form, belongingType: b.key })} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "0.25rem", padding: "0.55rem 0.3rem", borderRadius: "8px", fontWeight: "700", fontSize: "0.68rem", cursor: "pointer", border: form.belongingType === b.key ? `2px solid ${C.info}` : `2px solid ${C.border}`, backgroundColor: form.belongingType === b.key ? "rgba(59, 130, 246, 0.15)" : "transparent", color: form.belongingType === b.key ? C.info : C.textSecondary, fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
+                <span style={{ color: form.belongingType === b.key ? C.info : C.gold }}>{b.icon}</span>
                 <span>{b.label}</span>
               </button>
             ))}
@@ -1180,85 +734,26 @@ function EditModal({
         {!isBelonging && (
           <>
             <Field label="الاسم الكامل" error={errors.fullName} required>
-              <input
-                type="text"
-                value={form.fullName}
-                onChange={(e) => setForm({ ...form, fullName: e.target.value })}
-                style={inputStyle}
-              />
+              <input type="text" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} style={inputStyle} />
             </Field>
-
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "1fr 1fr",
-                gap: "0.65rem",
-              }}
-            >
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.65rem" }}>
               <Field label="العمر" error={errors.age} required>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  value={form.age}
-                  onChange={(e) => setForm({ ...form, age: e.target.value })}
-                  style={inputStyle}
-                  dir="ltr"
-                />
+                <input type="number" inputMode="numeric" value={form.age} onChange={(e) => setForm({ ...form, age: e.target.value })} style={inputStyle} dir="ltr" />
               </Field>
-
               <Field label="الجنس">
-                <select
-                  value={form.gender}
-                  onChange={(e) =>
-                    setForm({ ...form, gender: e.target.value as Gender })
-                  }
-                  style={inputStyle}
-                >
+                <select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value as Gender })} style={inputStyle}>
                   <option value="male">ذكر</option>
                   <option value="female">أنثى</option>
                 </select>
               </Field>
             </div>
-
             <Field label="السكن" error={errors.province} required>
-              <input
-                type="text"
-                value={form.province}
-                onChange={(e) => setForm({ ...form, province: e.target.value })}
-                style={inputStyle}
-              />
+              <input type="text" value={form.province} onChange={(e) => setForm({ ...form, province: e.target.value })} style={inputStyle} />
             </Field>
-
             <Field label="الحالة الصحية">
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(4, 1fr)",
-                  gap: "0.4rem",
-                }}
-              >
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "0.4rem" }}>
                 {HEALTH_OPTIONS.map((h) => (
-                  <button
-                    key={h.key}
-                    type="button"
-                    onClick={() => setForm({ ...form, healthStatus: h.key })}
-                    style={{
-                      padding: "0.6rem 0.3rem",
-                      borderRadius: "8px",
-                      fontWeight: "800",
-                      fontSize: "0.68rem",
-                      cursor: "pointer",
-                      border:
-                        form.healthStatus === h.key
-                          ? `2px solid ${h.color}`
-                          : `2px solid ${C.border}`,
-                      backgroundColor:
-                        form.healthStatus === h.key ? h.bg : "transparent",
-                      color:
-                        form.healthStatus === h.key ? h.color : C.textSecondary,
-                      fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-                    }}
-                  >
+                  <button key={h.key} type="button" onClick={() => setForm({ ...form, healthStatus: h.key })} style={{ padding: "0.6rem 0.3rem", borderRadius: "8px", fontWeight: "800", fontSize: "0.68rem", cursor: "pointer", border: form.healthStatus === h.key ? `2px solid ${h.color}` : `2px solid ${C.border}`, backgroundColor: form.healthStatus === h.key ? h.bg : "transparent", color: form.healthStatus === h.key ? h.color : C.textSecondary, fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
                     {h.label}
                   </button>
                 ))}
@@ -1270,73 +765,30 @@ function EditModal({
         {isBelonging && (
           <>
             <Field label="اسم صاحب الشيء" error={errors.ownerName} required>
-              <input
-                type="text"
-                value={form.ownerName}
-                onChange={(e) => setForm({ ...form, ownerName: e.target.value })}
-                style={inputStyle}
-              />
+              <input type="text" value={form.ownerName} onChange={(e) => setForm({ ...form, ownerName: e.target.value })} style={inputStyle} />
             </Field>
-
             <Field label="هاتف المالك - اختياري">
-              <input
-                type="tel"
-                inputMode="numeric"
-                maxLength={11}
-                value={form.ownerPhone}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    ownerPhone: e.target.value.replace(/\D/g, ""),
-                  })
-                }
-                dir="ltr"
-                style={inputStyle}
-              />
+              <input type="tel" inputMode="numeric" maxLength={11} value={form.ownerPhone} onChange={(e) => setForm({ ...form, ownerPhone: e.target.value.replace(/\D/g, "") })} dir="ltr" style={inputStyle} />
             </Field>
           </>
         )}
 
         <Field label="المكان / الموقع - اختياري">
-          <input
-            type="text"
-            value={form.currentPillar}
-            onChange={(e) =>
-              setForm({ ...form, currentPillar: e.target.value })
-            }
-            placeholder="مثال: عمود 1129 - عند البوابة"
-            style={inputStyle}
-          />
+          <input type="text" value={form.currentPillar} onChange={(e) => setForm({ ...form, currentPillar: e.target.value })} placeholder="مثال: عمود 1129 - عند البوابة" style={inputStyle} />
         </Field>
 
         <Field label="الوصف - اختياري">
-          <textarea
-            value={form.description}
-            onChange={(e) => setForm({ ...form, description: e.target.value })}
-            rows={3}
-            style={{ ...inputStyle, resize: "vertical", minHeight: "80px" }}
-          />
+          <textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} rows={3} style={{ ...inputStyle, resize: "vertical", minHeight: "80px" }} />
         </Field>
 
         <Field label="الأولوية">
-          <select
-            value={form.priority}
-            onChange={(e) =>
-              setForm({ ...form, priority: e.target.value as CasePriority })
-            }
-            style={inputStyle}
-          >
+          <select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value as CasePriority })} style={inputStyle}>
             <option value="normal">عادي</option>
             <option value="urgent">عاجل</option>
           </select>
         </Field>
 
-        <ModalButtons
-          onCancel={onClose}
-          submitLabel="حفظ التعديلات"
-          saving={saving}
-          variant="gold"
-        />
+        <ModalButtons onCancel={onClose} submitLabel="حفظ التعديلات" saving={saving} variant="gold" />
       </form>
     </ModalShell>
   );
@@ -1346,213 +798,53 @@ function EditModal({
 // مكونات مساعدة
 // ═══════════════════════════════════════════
 
-function ModalShell({
-  children,
-  onClose,
-  borderColor,
-}: {
-  children: React.ReactNode;
-  onClose: () => void;
-  borderColor: string;
-}) {
+function ModalShell({ children, onClose, borderColor }: { children: React.ReactNode; onClose: () => void; borderColor: string; }) {
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        backgroundColor: "rgba(0, 0, 0, 0.75)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "1rem",
-        zIndex: 100,
-        direction: "rtl",
-        overflowY: "auto",
-      }}
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          backgroundColor: C.bgCard,
-          border: `2px solid ${borderColor}`,
-          borderRadius: "16px",
-          padding: "1.5rem",
-          width: "100%",
-          maxWidth: "480px",
-          boxShadow: "0 20px 60px rgba(0, 0, 0, 0.6)",
-          margin: "auto",
-        }}
-      >
+    <div style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.75)", display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem", zIndex: 100, direction: "rtl", overflowY: "auto" }} onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} style={{ backgroundColor: C.bgCard, border: `2px solid ${borderColor}`, borderRadius: "16px", padding: "1.5rem", width: "100%", maxWidth: "480px", boxShadow: "0 20px 60px rgba(0, 0, 0, 0.6)", margin: "auto" }}>
         {children}
       </div>
     </div>
   );
 }
 
-function ModalHeader({
-  icon,
-  title,
-  onClose,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  onClose: () => void;
-}) {
+function ModalHeader({ icon, title, onClose }: { icon: React.ReactNode; title: string; onClose: () => void; }) {
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        marginBottom: "1.25rem",
-      }}
-    >
-      <h2
-        style={{
-          fontSize: "1.15rem",
-          fontWeight: "800",
-          color: C.textPrimary,
-          margin: 0,
-          display: "flex",
-          alignItems: "center",
-          gap: "0.5rem",
-          fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-        }}
-      >
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.25rem" }}>
+      <h2 style={{ fontSize: "1.15rem", fontWeight: "800", color: C.textPrimary, margin: 0, display: "flex", alignItems: "center", gap: "0.5rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
         {icon}
         {title}
       </h2>
-      <button
-        onClick={onClose}
-        style={{
-          width: "32px",
-          height: "32px",
-          borderRadius: "8px",
-          backgroundColor: "rgba(220, 38, 38, 0.12)",
-          border: "1px solid rgba(220, 38, 38, 0.3)",
-          color: C.danger,
-          cursor: "pointer",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: 0,
-        }}
-      >
+      <button onClick={onClose} style={{ width: "32px", height: "32px", borderRadius: "8px", backgroundColor: "rgba(220, 38, 38, 0.12)", border: "1px solid rgba(220, 38, 38, 0.3)", color: C.danger, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}>
         <X size={16} />
       </button>
     </div>
   );
 }
 
-function ModalButtons({
-  onCancel,
-  submitLabel,
-  saving,
-  variant,
-}: {
-  onCancel: () => void;
-  submitLabel: string;
-  saving: boolean;
-  variant: "success" | "gold";
-}) {
+function ModalButtons({ onCancel, submitLabel, saving, variant }: { onCancel: () => void; submitLabel: string; saving: boolean; variant: "success" | "gold"; }) {
   const isSuccess = variant === "success";
-
   return (
     <div style={{ display: "flex", gap: "0.65rem", marginTop: "0.5rem" }}>
-      <button
-        type="button"
-        onClick={onCancel}
-        style={{
-          flex: 1,
-          padding: "0.85rem",
-          borderRadius: "10px",
-          fontWeight: "800",
-          fontSize: "0.9rem",
-          border: `2px solid ${C.border}`,
-          backgroundColor: C.bgSecondary,
-          color: C.textSecondary,
-          cursor: "pointer",
-          fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-        }}
-      >
+      <button type="button" onClick={onCancel} style={{ flex: 1, padding: "0.85rem", borderRadius: "10px", fontWeight: "800", fontSize: "0.9rem", border: `2px solid ${C.border}`, backgroundColor: C.bgSecondary, color: C.textSecondary, cursor: "pointer", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
         إلغاء
       </button>
-      <button
-        type="submit"
-        disabled={saving}
-        style={{
-          flex: 2,
-          padding: "0.85rem",
-          borderRadius: "10px",
-          fontWeight: "800",
-          fontSize: "0.95rem",
-          border: "none",
-          background: isSuccess
-            ? `linear-gradient(135deg, ${C.success} 0%, #059669 100%)`
-            : `linear-gradient(135deg, ${C.goldLight} 0%, ${C.gold} 100%)`,
-          color: isSuccess ? "#FFFFFF" : "#0A1420",
-          cursor: saving ? "not-allowed" : "pointer",
-          opacity: saving ? 0.6 : 1,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: "0.5rem",
-          fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-        }}
-      >
-        {saving ? (
-          <span>جارٍ الحفظ...</span>
-        ) : (
-          <>
-            <Save size={18} />
-            <span>{submitLabel}</span>
-          </>
-        )}
+      <button type="submit" disabled={saving} style={{ flex: 2, padding: "0.85rem", borderRadius: "10px", fontWeight: "800", fontSize: "0.95rem", border: "none", background: isSuccess ? `linear-gradient(135deg, ${C.success} 0%, #059669 100%)` : `linear-gradient(135deg, ${C.goldLight} 0%, ${C.gold} 100%)`, color: isSuccess ? "#FFFFFF" : "#0A1420", cursor: saving ? "not-allowed" : "pointer", opacity: saving ? 0.6 : 1, display: "flex", alignItems: "center", justifyContent: "center", gap: "0.5rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
+        {saving ? <span>جارٍ الحفظ...</span> : (<><Save size={18} /><span>{submitLabel}</span></>)}
       </button>
     </div>
   );
 }
 
-function Field({
-  label,
-  error,
-  required,
-  children,
-}: {
-  label: string;
-  error?: string;
-  required?: boolean;
-  children: React.ReactNode;
-}) {
+function Field({ label, error, required, children }: { label: string; error?: string; required?: boolean; children: React.ReactNode; }) {
   return (
     <div>
-      <label
-        style={{
-          display: "block",
-          fontSize: "0.8rem",
-          fontWeight: "700",
-          color: C.textSecondary,
-          marginBottom: "0.4rem",
-          fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-        }}
-      >
+      <label style={{ display: "block", fontSize: "0.8rem", fontWeight: "700", color: C.textSecondary, marginBottom: "0.4rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
         {label}
         {required && <span style={{ color: C.danger }}> *</span>}
       </label>
       {children}
-      {error && (
-        <p
-          style={{
-            fontSize: "0.72rem",
-            color: C.danger,
-            margin: "0.25rem 0 0 0",
-            fontWeight: "700",
-          }}
-        >
-          {error}
-        </p>
-      )}
+      {error && (<p style={{ fontSize: "0.72rem", color: C.danger, margin: "0.25rem 0 0 0", fontWeight: "700" }}>{error}</p>)}
     </div>
   );
 }
@@ -1571,37 +863,10 @@ const inputStyle: React.CSSProperties = {
   fontFamily: "'IBM Plex Sans Arabic', sans-serif",
 };
 
-function Section({
-  title,
-  icon,
-  children,
-}: {
-  title: string;
-  icon: React.ReactNode;
-  children: React.ReactNode;
-}) {
+function Section({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode; }) {
   return (
-    <div
-      style={{
-        backgroundColor: C.bgCard,
-        border: `2px solid ${C.border}`,
-        borderRadius: "12px",
-        padding: "1rem",
-        marginBottom: "1rem",
-      }}
-    >
-      <h3
-        style={{
-          fontSize: "0.95rem",
-          fontWeight: "800",
-          color: C.textPrimary,
-          margin: 0,
-          marginBottom: "0.85rem",
-          display: "flex",
-          alignItems: "center",
-          gap: "0.5rem",
-        }}
-      >
+    <div style={{ backgroundColor: C.bgCard, border: `2px solid ${C.border}`, borderRadius: "12px", padding: "1rem", marginBottom: "1rem" }}>
+      <h3 style={{ fontSize: "0.95rem", fontWeight: "800", color: C.textPrimary, margin: 0, marginBottom: "0.85rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
         <span style={{ color: C.gold }}>{icon}</span>
         {title}
       </h3>
@@ -1612,49 +877,14 @@ function Section({
   );
 }
 
-function InfoRow({
-  icon,
-  label,
-  value,
-  mono,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  mono?: boolean;
-}) {
+function InfoRow({ icon, label, value, mono }: { icon: React.ReactNode; label: string; value: string; mono?: boolean; }) {
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: "0.5rem",
-      }}
-    >
-      <span
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "0.4rem",
-          color: C.textMuted,
-          fontWeight: "700",
-          fontSize: "0.75rem",
-        }}
-      >
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
+      <span style={{ display: "flex", alignItems: "center", gap: "0.4rem", color: C.textMuted, fontWeight: "700", fontSize: "0.75rem" }}>
         <span style={{ color: C.gold }}>{icon}</span>
         {label}
       </span>
-      <span
-        style={{
-          color: C.textPrimary,
-          fontWeight: "700",
-          fontSize: "0.82rem",
-          fontFamily: mono ? "monospace" : "inherit",
-          textAlign: "left",
-        }}
-        dir={mono ? "ltr" : "rtl"}
-      >
+      <span style={{ color: C.textPrimary, fontWeight: "700", fontSize: "0.82rem", fontFamily: mono ? "monospace" : "inherit", textAlign: "left" }} dir={mono ? "ltr" : "rtl"}>
         {value}
       </span>
     </div>
@@ -1668,15 +898,10 @@ function getBelongingLabel(type?: BelongingType): string {
 
 function getHealthLabel(status?: string): string {
   switch (status) {
-    case "good":
-      return "سليم";
-    case "injured":
-      return "مصاب";
-    case "critical":
-      return "حالة حرجة";
-    case "unknown":
-      return "غير معروفة";
-    default:
-      return "غير محددة";
+    case "good": return "سليم";
+    case "injured": return "مصاب";
+    case "critical": return "حالة حرجة";
+    case "unknown": return "غير معروفة";
+    default: return "غير محددة";
   }
 }

@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from "react";
 import { Camera, Upload, Search, X, RefreshCw } from "lucide-react";
 import type { Case } from "../../types";
-// import * as faceapi from 'face-api.js'; // سيتم تفعيلها لاحقاً عند ربط الموديل
+import * as faceapi from "@vladmandic/face-api";
+import imageCompression from "browser-image-compression";
 
 interface FaceMatchModalProps {
   isOpen: boolean;
@@ -12,25 +13,43 @@ interface FaceMatchModalProps {
 export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchModalProps) {
   const [image, setImage] = useState<string | null>(null);
   const [isSearching, setIsSearching] = useState(false);
-  const [threshold, setThreshold] = useState(60); // السلايدر (0-100)
+  const [progress, setProgress] = useState(100);
   const [results, setResults] = useState<Case[] | null>(null);
+  const [isModelLoading, setIsModelLoading] = useState(true);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isCameraOn, setIsCameraOn] = useState(false);
 
-  // إيقاف الكاميرا عند إغلاق النافذة
   useEffect(() => {
-    if (!isOpen) {
+    const loadModels = async () => {
+      try {
+        const MODEL_URL = "/models";
+        await faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL);
+        await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
+        await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+        setIsModelLoading(false);
+      } catch (error) {
+        console.error("Error loading models:", error);
+        alert("فشل في تحميل نماذج الذكاء الاصطناعي. تأكد من وجود مجلد models في public.");
+      }
+    };
+    
+    if (isOpen) {
+      loadModels();
+    } else {
       stopCamera();
       setImage(null);
       setResults(null);
+      setProgress(100);
     }
   }, [isOpen]);
 
   const startCamera = async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } } 
+      });
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         setIsCameraOn(true);
@@ -63,12 +82,23 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // ⚡ تعديل: ضغط الصورة المرفوعة من الموبايل
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => setImage(event.target?.result as string);
-      reader.readAsDataURL(file);
+      try {
+        const compressedFile = await imageCompression(file, {
+          maxSizeMB: 0.5,
+          maxWidthOrHeight: 800,
+          useWebWorker: false,
+        });
+        const reader = new FileReader();
+        reader.onload = (event) => setImage(event.target?.result as string);
+        reader.readAsDataURL(compressedFile);
+      } catch (err) {
+        console.error("Compression error:", err);
+        alert("فشل في قراءة الصورة، جرب صورة أخرى.");
+      }
     }
   };
 
@@ -76,21 +106,90 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
     if (!image) return;
     setIsSearching(true);
     setResults(null);
+    setProgress(100);
 
-    // ⚠️ ملاحظة: هذا محاكاة للبحث. لاحقاً سنربط face-api.js هنا.
-    setTimeout(() => {
-      // فلترة تجريبية: نعرض الحالات اللي عندها صور فقط لتجربة الواجهة
+    const countdownInterval = setInterval(() => {
+      setProgress((prev) => {
+        if (prev <= 75) {
+          clearInterval(countdownInterval);
+          return 75;
+        }
+        return prev - 1;
+      });
+    }, 30);
+
+    try {
+      const imgElement = new Image();
+      imgElement.src = image;
+      await new Promise((resolve) => (imgElement.onload = resolve));
+
+      const detections = await faceapi
+        .detectSingleFace(imgElement)
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+
+      if (!detections) {
+        clearInterval(countdownInterval);
+        setProgress(75);
+        setTimeout(() => {
+          setResults([]);
+          setIsSearching(false);
+        }, 500);
+        return;
+      }
+
+      const uploadedDescriptor = detections.descriptor;
       const validCases = allCases.filter((c) => c.photoDataUrl);
-      
-      // محاكاة نسبة تشابه عشوائية للعرض
-      const mockResults = validCases
-        .map(c => ({ ...c, mockScore: Math.floor(Math.random() * 40) + 60 })) // 60% إلى 100%
-        .filter(c => c.mockScore >= threshold)
-        .sort((a, b) => b.mockScore - a.mockScore);
+      const matches: { caseData: Case; distance: number }[] = [];
 
-      setResults(mockResults as Case[]);
+      for (const c of validCases) {
+        try {
+          const caseImg = new Image();
+          caseImg.src = c.photoDataUrl!;
+          await new Promise((resolve) => (caseImg.onload = resolve));
+
+          const caseDetections = await faceapi
+            .detectSingleFace(caseImg)
+            .withFaceLandmarks()
+            .withFaceDescriptor();
+
+          if (caseDetections) {
+            const distance = faceapi.euclideanDistance(
+              uploadedDescriptor,
+              caseDetections.descriptor
+            );
+            matches.push({ caseData: c, distance });
+          }
+        } catch (err) {
+          console.warn("Error processing case:", c.id, err);
+        }
+      }
+
+      // ⚡ طباعة المسافات في الكونسول عشان نتأكد
+      matches.forEach(m => {
+        console.log(`Case: ${m.caseData.fullName || m.caseData.caseNumber}, Distance: ${m.distance.toFixed(3)}`);
+      });
+
+      const finalResults = matches
+        .filter((m) => m.distance < 0.75) // ⚡ رفعنا الحساسية من 0.6 إلى 0.75
+        .sort((a, b) => a.distance - b.distance)
+        .map((m) => m.caseData);
+
+      clearInterval(countdownInterval);
+      setProgress(75);
+      
+      setTimeout(() => {
+        setResults(finalResults);
+        setIsSearching(false);
+      }, 500);
+
+    } catch (error) {
+      console.error("Search error:", error);
+      clearInterval(countdownInterval);
+      setProgress(75);
+      setResults([]);
       setIsSearching(false);
-    }, 2000);
+    }
   };
 
   if (!isOpen) return null;
@@ -99,7 +198,6 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
     <div style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.8)", zIndex: 999999, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem", direction: "rtl" }}>
       <div style={{ backgroundColor: "var(--bg-card)", borderRadius: "16px", width: "100%", maxWidth: "600px", maxHeight: "90vh", display: "flex", flexDirection: "column", overflow: "hidden", border: "1px solid var(--border)" }}>
         
-        {/* الرأس */}
         <div style={{ padding: "1rem", borderBottom: "1px solid var(--border)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <h2 style={{ margin: 0, fontSize: "1.2rem", color: "var(--text-primary)", display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <Search size={20} color="var(--gold)" />
@@ -108,82 +206,95 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
           <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--danger)" }}><X size={24} /></button>
         </div>
 
-        {/* المحتوى */}
         <div style={{ padding: "1rem", overflowY: "auto", flex: 1 }}>
           
-          {/* منطقة الصورة */}
-          {!image && !isCameraOn && (
-            <div style={{ display: "flex", gap: "1rem", justifyContent: "center", padding: "2rem 0" }}>
-              <button onClick={startCamera} style={{ flex: 1, padding: "1rem", borderRadius: "12px", border: "2px dashed var(--border)", background: "var(--bg-input)", color: "var(--text-primary)", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}>
-                <Camera size={32} color="var(--gold)" />
-                التقاط صورة
-              </button>
-              <button onClick={() => fileInputRef.current?.click()} style={{ flex: 1, padding: "1rem", borderRadius: "12px", border: "2px dashed var(--border)", background: "var(--bg-input)", color: "var(--text-primary)", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}>
-                <Upload size={32} color="var(--gold)" />
-                رفع من الاستديو
-              </button>
-              <input type="file" accept="image/*" ref={fileInputRef} onChange={handleFileUpload} style={{ display: "none" }} />
+          {isModelLoading && (
+            <div style={{ textAlign: "center", padding: "2rem", color: "var(--gold)", fontWeight: "bold" }}>
+              جارٍ تحميل نماذج الذكاء الاصطناعي...
             </div>
           )}
 
-          {isCameraOn && (
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "1rem" }}>
-              <video ref={videoRef} autoPlay playsInline style={{ width: "100%", maxWidth: "400px", borderRadius: "12px", transform: "scaleX(-1)" }} />
-              <div style={{ display: "flex", gap: "1rem" }}>
-                <button onClick={capturePhoto} style={{ padding: "0.8rem 2rem", borderRadius: "8px", background: "var(--success)", color: "white", border: "none", cursor: "pointer", fontWeight: "bold" }}>التقاط</button>
-                <button onClick={stopCamera} style={{ padding: "0.8rem 2rem", borderRadius: "8px", background: "var(--danger)", color: "white", border: "none", cursor: "pointer", fontWeight: "bold" }}>إلغاء</button>
-              </div>
-            </div>
-          )}
-
-          {image && (
-            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "1rem" }}>
-              <img src={image} alt="مرفوعة" style={{ width: "200px", height: "200px", objectFit: "cover", borderRadius: "12px", border: "2px solid var(--gold)" }} />
-              <button onClick={() => { setImage(null); setResults(null); }} style={{ background: "none", border: "none", color: "var(--info)", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.3rem", fontSize: "0.9rem" }}>
-                <RefreshCw size={16} /> تغيير الصورة
-              </button>
-            </div>
-          )}
-
-          {/* السلايدر */}
-          {image && !results && (
-            <div style={{ marginTop: "2rem", background: "var(--bg-input)", padding: "1rem", borderRadius: "12px" }}>
-              <label style={{ display: "block", marginBottom: "0.5rem", fontWeight: "bold", color: "var(--text-primary)" }}>
-                دقة المطابقة: {threshold}%
-              </label>
-              <input type="range" min="30" max="99" value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} style={{ width: "100%", accentColor: "var(--gold)" }} />
-              <button onClick={handleSearch} disabled={isSearching} style={{ width: "100%", marginTop: "1rem", padding: "0.8rem", borderRadius: "8px", background: "var(--gold)", color: "#000", border: "none", cursor: isSearching ? "not-allowed" : "pointer", fontWeight: "bold", fontSize: "1rem", display: "flex", justifyContent: "center", alignItems: "center", gap: "0.5rem" }}>
-                {isSearching ? "جاري البحث..." : <><Search size={18} /> ابدأ المطابقة</>}
-              </button>
-            </div>
-          )}
-
-          {/* النتائج */}
-          {results && (
-            <div style={{ marginTop: "1.5rem" }}>
-              <h3 style={{ fontSize: "1rem", color: "var(--text-primary)", marginBottom: "1rem" }}>النتائج ({results.length})</h3>
-              {results.length === 0 ? (
-                <p style={{ textAlign: "center", color: "var(--text-muted)", padding: "1rem" }}>لا توجد مطابقات بهذه الدقة. جرب تقليل النسبة.</p>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.8rem" }}>
-                  {results.map((c) => (
-                    <div key={c.id} style={{ display: "flex", gap: "1rem", background: "var(--bg-input)", padding: "0.8rem", borderRadius: "8px", border: "1px solid var(--success)" }}>
-                      <img src={c.photoDataUrl!} alt={c.fullName} style={{ width: "60px", height: "60px", objectFit: "cover", borderRadius: "8px" }} />
-                      <div style={{ flex: 1 }}>
-                        <div style={{ fontWeight: "bold", color: "var(--text-primary)" }}>{c.fullName || "غير معروف"}</div>
-                        <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>رقم الحالة: {c.caseNumber}</div>
-                      </div>
-                      <div style={{ background: "var(--success)", color: "white", padding: "0.2rem 0.6rem", borderRadius: "99px", fontSize: "0.8rem", fontWeight: "bold", alignSelf: "center" }}>
-                        مطابقة
-                      </div>
-                    </div>
-                  ))}
+          {!isModelLoading && (
+            <>
+              {!image && !isCameraOn && (
+                <div style={{ display: "flex", gap: "1rem", justifyContent: "center", padding: "2rem 0" }}>
+                  <button onClick={startCamera} style={{ flex: 1, padding: "1rem", borderRadius: "12px", border: "2px dashed var(--border)", background: "var(--bg-input)", color: "var(--text-primary)", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}>
+                    <Camera size={32} color="var(--gold)" />
+                    التقاط صورة
+                  </button>
+                  <button onClick={() => fileInputRef.current?.click()} style={{ flex: 1, padding: "1rem", borderRadius: "12px", border: "2px dashed var(--border)", background: "var(--bg-input)", color: "var(--text-primary)", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}>
+                    <Upload size={32} color="var(--gold)" />
+                    رفع من الاستديو
+                  </button>
+                  <input type="file" accept="image/*" ref={fileInputRef} onChange={handleFileUpload} style={{ display: "none" }} />
                 </div>
               )}
-              <button onClick={() => setResults(null)} style={{ marginTop: "1rem", width: "100%", padding: "0.6rem", borderRadius: "8px", border: "1px solid var(--border)", background: "transparent", color: "var(--text-primary)", cursor: "pointer" }}>بحث جديد</button>
-            </div>
-          )}
 
+              {isCameraOn && (
+                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "1rem" }}>
+                  <video ref={videoRef} autoPlay playsInline style={{ width: "100%", maxWidth: "400px", borderRadius: "12px", transform: "scaleX(-1)" }} />
+                  <div style={{ display: "flex", gap: "1rem" }}>
+                    <button onClick={capturePhoto} style={{ padding: "0.8rem 2rem", borderRadius: "8px", background: "var(--success)", color: "white", border: "none", cursor: "pointer", fontWeight: "bold" }}>التقاط</button>
+                    <button onClick={stopCamera} style={{ padding: "0.8rem 2rem", borderRadius: "8px", background: "var(--danger)", color: "white", border: "none", cursor: "pointer", fontWeight: "bold" }}>إلغاء</button>
+                  </div>
+                </div>
+              )}
+
+              {image && (
+                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "1rem" }}>
+                  <img src={image} alt="مرفوعة" style={{ width: "200px", height: "200px", objectFit: "cover", borderRadius: "12px", border: "2px solid var(--gold)" }} />
+                  <button onClick={() => { setImage(null); setResults(null); setProgress(100); }} style={{ background: "none", border: "none", color: "var(--info)", cursor: "pointer", display: "flex", alignItems: "center", gap: "0.3rem", fontSize: "0.9rem" }}>
+                    <RefreshCw size={16} /> تغيير الصورة
+                  </button>
+                </div>
+              )}
+
+              {image && !results && (
+                <div style={{ marginTop: "2rem", background: "var(--bg-input)", padding: "1rem", borderRadius: "12px" }}>
+                  {isSearching ? (
+                    <div style={{ textAlign: "center", padding: "1rem" }}>
+                      <div style={{ fontSize: "3rem", fontWeight: "bold", color: "var(--gold)", marginBottom: "0.5rem" }}>
+                        {progress}
+                      </div>
+                      <p style={{ color: "var(--text-primary)", fontWeight: "bold" }}>جارٍ البحث عن مطابقة...</p>
+                    </div>
+                  ) : (
+                    <button onClick={handleSearch} style={{ width: "100%", padding: "0.8rem", borderRadius: "8px", background: "var(--gold)", color: "#000", border: "none", cursor: "pointer", fontWeight: "bold", fontSize: "1rem", display: "flex", justifyContent: "center", alignItems: "center", gap: "0.5rem" }}>
+                      <Search size={18} /> ابدأ المطابقة
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {results && (
+                <div style={{ marginTop: "1.5rem" }}>
+                  <h3 style={{ fontSize: "1rem", color: "var(--text-primary)", marginBottom: "1rem" }}>النتائج ({results.length})</h3>
+                  {results.length === 0 ? (
+                    <div style={{ textAlign: "center", padding: "2rem", background: "var(--bg-input)", borderRadius: "12px", border: "1px solid var(--border)" }}>
+                      <p style={{ color: "var(--danger)", fontWeight: "bold", fontSize: "1.1rem", margin: 0 }}>حالة غير موجودة</p>
+                      <p style={{ color: "var(--text-muted)", fontSize: "0.85rem", marginTop: "0.5rem" }}>لم نتمكن من العثور على تطابق بنسبة 100% في النظام.</p>
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "0.8rem" }}>
+                      {results.map((c) => (
+                        <div key={c.id} style={{ display: "flex", gap: "1rem", background: "var(--bg-input)", padding: "0.8rem", borderRadius: "8px", border: "1px solid var(--success)" }}>
+                          <img src={c.photoDataUrl!} alt={c.fullName} style={{ width: "60px", height: "60px", objectFit: "cover", borderRadius: "8px" }} />
+                          <div style={{ flex: 1 }}>
+                            <div style={{ fontWeight: "bold", color: "var(--text-primary)" }}>{c.fullName || "غير معروف"}</div>
+                            <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>رقم الحالة: {c.caseNumber}</div>
+                          </div>
+                          <div style={{ background: "var(--success)", color: "white", padding: "0.2rem 0.6rem", borderRadius: "99px", fontSize: "0.8rem", fontWeight: "bold", alignSelf: "center" }}>
+                            100%
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <button onClick={() => { setResults(null); setProgress(100); }} style={{ marginTop: "1rem", width: "100%", padding: "0.6rem", borderRadius: "8px", border: "1px solid var(--border)", background: "transparent", color: "var(--text-primary)", cursor: "pointer" }}>بحث جديد</button>
+                </div>
+              )}
+            </>
+          )}
         </div>
       </div>
     </div>

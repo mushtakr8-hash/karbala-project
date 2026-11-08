@@ -19,7 +19,7 @@ import type { User, UserRole, Session } from "../types";
 
 const ADMIN_SECRET_CODE = "1129";
 const STORAGE_KEY = "karbala_current_user";
-const HEARTBEAT_INTERVAL = 3000; // ⚡ 3 ثواني بدل 5
+const HEARTBEAT_INTERVAL = 3000;
 
 interface AuthState {
   user: User | null;
@@ -37,9 +37,6 @@ interface AuthState {
 let currentUnsubscribe: (() => void) | null = null;
 let heartbeatInterval: number | null = null;
 
-// ═══════════════════════════════════════════
-// دالة: إغلاق الجلسات القديمة
-// ═══════════════════════════════════════════
 async function closeOldSessions(code: string): Promise<void> {
   try {
     const activeSession = await getActiveSessionLocal(code);
@@ -65,9 +62,6 @@ async function closeOldSessions(code: string): Promise<void> {
   }
 }
 
-// ═══════════════════════════════════════════
-// دالة: إغلاق الجلسة نهائياً
-// ═══════════════════════════════════════════
 async function closeCurrentSession(user: User): Promise<number> {
   const now = Date.now();
   let sessionSeconds = 0;
@@ -95,6 +89,7 @@ async function closeCurrentSession(user: User): Promise<number> {
     console.error("closeCurrentSession:", err);
   }
 
+  // ⚡ نجمع الوقت التراكمي + وقت الجلسة الحالية
   return (user.accumulatedSeconds || 0) + sessionSeconds;
 }
 
@@ -104,9 +99,6 @@ export const useAuth = create<AuthState>((set, get) => ({
   loading: false,
   error: null,
 
-  // ═════════════════════════════════════════
-  // تسجيل دخول عنصر
-  // ═════════════════════════════════════════
   loginAgent: async (code: string, phone: string) => {
     set({ loading: true, error: null });
 
@@ -222,9 +214,6 @@ export const useAuth = create<AuthState>((set, get) => ({
     }
   },
 
-  // ═════════════════════════════════════════
-  // تسجيل دخول الإدارة
-  // ═════════════════════════════════════════
   loginAdmin: async (secretCode: string) => {
     set({ loading: true, error: null });
 
@@ -274,9 +263,6 @@ export const useAuth = create<AuthState>((set, get) => ({
     }
   },
 
-  // ═════════════════════════════════════════
-  // تسجيل الخروج
-  // ═════════════════════════════════════════
   logout: async () => {
     const { user } = get();
 
@@ -339,9 +325,6 @@ export const useAuth = create<AuthState>((set, get) => ({
     }
   },
 
-  // ═════════════════════════════════════════
-  // استعادة الجلسة
-  // ═════════════════════════════════════════
   restoreSession: async () => {
     try {
       const savedUser = await getSettingLocal<User | null>(STORAGE_KEY);
@@ -430,9 +413,6 @@ export const useAuth = create<AuthState>((set, get) => ({
   clearError: () => set({ error: null }),
 }));
 
-// ═══════════════════════════════════════════
-// Heartbeat — كل 3 ثواني
-// ═══════════════════════════════════════════
 function startHeartbeat(code: string): void {
   if (heartbeatInterval !== null) {
     clearInterval(heartbeatInterval);
@@ -463,9 +443,6 @@ async function sendHeartbeat(code: string): Promise<void> {
   }
 }
 
-// ═══════════════════════════════════════════
-// صفحات الويب: pagehide / pageshow / beforeunload
-// ═══════════════════════════════════════════
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => {
     const state = useAuth.getState();
@@ -548,9 +525,6 @@ if (typeof window !== "undefined") {
   });
 }
 
-// ═══════════════════════════════════════════
-// الاستماع لتغييرات المستخدم
-// ═══════════════════════════════════════════
 function subscribeToUserChanges(
   code: string,
   set: (partial: Partial<AuthState>) => void

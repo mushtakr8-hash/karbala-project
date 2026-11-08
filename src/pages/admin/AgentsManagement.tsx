@@ -48,7 +48,8 @@ const ONLINE_TIMEOUT_MS = 5 * 1000;
 
 type FilterType = "all" | "online" | "offline";
 
-export function getEffectiveStatus(user: User): "online" | "offline" {
+// ⚡ تم إزالة كلمة export من هنا لحل مشكلة الـ Fast Refresh
+function getEffectiveStatus(user: User): "online" | "offline" {
   if (user.status !== "online") return "offline";
   const now = Date.now();
   const lastSeen = user.lastSeenAt || 0;
@@ -411,6 +412,7 @@ function AgentCard({
           marginBottom: "0.75rem",
         }}
       >
+        {/* ⚡ تم إزالة الإيموجي واستبداله بنقطة */}
         <div
           style={{
             width: "52px",
@@ -422,11 +424,10 @@ function AgentCard({
             alignItems: "center",
             justifyContent: "center",
             flexShrink: 0,
-            fontSize: "1.75rem",
             boxShadow: isOnline ? "0 0 12px rgba(16, 185, 129, 0.5)" : "none",
           }}
         >
-          {isOnline ? "😀" : "😔"}
+          <div style={{ width: "16px", height: "16px", borderRadius: "50%", backgroundColor: isOnline ? "#10B981" : "#64748B", boxShadow: isOnline ? "0 0 8px #10B981" : "none" }} />
         </div>
 
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -818,7 +819,7 @@ function AddAgentModal({
   );
 }
 
-function ModalField({ label, error, required, children }: { label: string; error?: string; required?: boolean; children: React.ReactNode }) {
+function ModalField({ label, error, required, children }: { label: string; error?: string; required?: boolean; children: React.ReactNode; }) {
   return (
     <div>
       <label style={{ display: "block", fontSize: "0.8rem", fontWeight: "700", color: C.textSecondary, marginBottom: "0.4rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>

@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import FaceMatchModal from "../../components/common/FaceMatchModal";
-// ملاحظة: نحتاج للوصول لكل الحالات لجلب المطابقات
 import { subscribeToCases } from "../../services/firestore";
 import type { Case } from "../../types";
 
@@ -46,7 +45,6 @@ export default function AgentDashboard() {
   const navigate = useNavigate();
   const [, setTick] = useState(0);
 
-  // ⚡ حالات المطابقة
   const [isFaceMatchOpen, setIsFaceMatchOpen] = useState(false);
   const [allCases, setAllCases] = useState<Case[]>([]);
 
@@ -55,7 +53,6 @@ export default function AgentDashboard() {
     return () => clearInterval(interval);
   }, []);
 
-  // ⚡ جلب الحالات
   useEffect(() => {
     const unsubscribe = subscribeToCases((cases) => {
       setAllCases(cases);
@@ -113,7 +110,8 @@ export default function AgentDashboard() {
     user?.lastSeenAt &&
     Date.now() - user.lastSeenAt < ONLINE_TIMEOUT_MS;
 
-  const liveSeconds = (() => {
+  // ⚡ حساب الوقت التراكمي (من أول دخول) + وقت الجلسة الحالية
+  const liveAccumulatedSeconds = (() => {
     const accumulated = user?.accumulatedSeconds || 0;
     if (!isOnline || !user?.currentSessionStart) {
       return accumulated;
@@ -122,7 +120,16 @@ export default function AgentDashboard() {
     return accumulated + current;
   })();
 
-  const { hours, minutes, seconds } = secondsToHMS(liveSeconds);
+  // ⚡ حساب وقت الجلسة الواحدة (يعد من الصفر كل دخول)
+  const liveSessionSeconds = (() => {
+    if (!isOnline || !user?.currentSessionStart) {
+      return 0;
+    }
+    return Math.floor((Date.now() - user.currentSessionStart) / 1000);
+  })();
+
+  const accTime = secondsToHMS(liveAccumulatedSeconds);
+  const sessTime = secondsToHMS(liveSessionSeconds);
 
   return (
     <AgentLayout>
@@ -194,6 +201,7 @@ export default function AgentDashboard() {
           }}
         />
 
+        {/* ⚡ الوقت التراكمي (لا يصفر) */}
         <div
           style={{
             backgroundColor: isOnline
@@ -204,7 +212,7 @@ export default function AgentDashboard() {
             }`,
             borderRadius: "10px",
             padding: "0.85rem",
-            marginBottom: "0.85rem",
+            marginBottom: "0.5rem",
             textAlign: "center",
           }}
         >
@@ -239,9 +247,61 @@ export default function AgentDashboard() {
               direction: "ltr",
             }}
           >
-            {String(hours).padStart(2, "0")}:
-            {String(minutes).padStart(2, "0")}:
-            {String(seconds).padStart(2, "0")}
+            {String(accTime.hours).padStart(2, "0")}:
+            {String(accTime.minutes).padStart(2, "0")}:
+            {String(accTime.seconds).padStart(2, "0")}
+          </p>
+        </div>
+
+        {/* ⚡ وقت الجلسة الحالية (يصفر عند الخروج) */}
+        <div
+          style={{
+            backgroundColor: isOnline
+              ? "rgba(59, 130, 246, 0.08)"
+              : "rgba(100, 116, 139, 0.05)",
+            border: `1px solid ${
+              isOnline ? "rgba(59, 130, 246, 0.3)" : C.borderLight
+            }`,
+            borderRadius: "10px",
+            padding: "0.85rem",
+            marginBottom: "0.85rem",
+            textAlign: "center",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "0.35rem",
+              marginBottom: "0.25rem",
+            }}
+          >
+            <Clock size={14} style={{ color: isOnline ? C.info : C.textMuted }} />
+            <span
+              style={{
+                fontSize: "0.7rem",
+                color: C.textMuted,
+                fontWeight: "700",
+              }}
+            >
+              وقت الجلسة الحالية
+            </span>
+          </div>
+          <p
+            style={{
+              fontSize: "1.5rem",
+              fontWeight: "800",
+              color: isOnline ? C.info : C.textPrimary,
+              margin: 0,
+              fontFamily: "monospace",
+              letterSpacing: "0.05em",
+              direction: "ltr",
+            }}
+          >
+            {String(sessTime.hours).padStart(2, "0")}:
+            {String(sessTime.minutes).padStart(2, "0")}:
+            {String(sessTime.seconds).padStart(2, "0")}
           </p>
         </div>
 
@@ -417,7 +477,6 @@ export default function AgentDashboard() {
         </p>
       </div>
 
-      {/* ⚡ إضافة نافذة المطابقة للعنصر */}
       <FaceMatchModal
         isOpen={isFaceMatchOpen}
         onClose={() => setIsFaceMatchOpen(false)}
