@@ -1,8 +1,29 @@
 import { useState, useRef, useEffect } from "react";
 import { Camera, Upload, Search, X, RefreshCw } from "lucide-react";
 import type { Case } from "../../types";
-import * as faceapi from "@vladmandic/face-api";
+import Human from "@vladmandic/human"; // ⚡ المكتبة الجديدة
 import imageCompression from "browser-image-compression";
+
+// ⚡ إعدادات Human (دقة عالية + وصف الوجه)
+const config = {
+  backend: "webgl",
+  modelBasePath: "/models", // ⚠️ تأكد من تغيير هذا المسار إذا لزم الأمر
+  face: {
+    enabled: true,
+    detector: { rotation: true },
+    description: { enabled: true }, // ⚡ هذا هو اللي يستخرج البصمة (1024 رقم)
+    iris: { enabled: false },
+    emotion: { enabled: false },
+    antispoof: { enabled: false },
+    liveness: { enabled: false },
+  },
+  body: { enabled: false },
+  hand: { enabled: false },
+  object: { enabled: false },
+  gesture: { enabled: false },
+};
+
+const human = new Human(config);
 
 interface FaceMatchModalProps {
   isOpen: boolean;
@@ -21,16 +42,15 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isCameraOn, setIsCameraOn] = useState(false);
 
+  // ⚡ تحميل النماذج عند فتح النافذة
   useEffect(() => {
     const loadModels = async () => {
       try {
-        const MODEL_URL = "/models";
-        await faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL);
-        await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
-        await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+        await human.load();
+        await human.warmup();
         setIsModelLoading(false);
       } catch (error) {
-        console.error("Error loading models:", error);
+        console.error("Error loading Human models:", error);
         alert("فشل في تحميل نماذج الذكاء الاصطناعي. تأكد من وجود مجلد models في public.");
       }
     };
@@ -82,14 +102,13 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
     }
   };
 
-  // ⚡ تعديل: ضغط الصورة المرفوعة من الموبايل
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       try {
         const compressedFile = await imageCompression(file, {
-          maxSizeMB: 0.5,
-          maxWidthOrHeight: 800,
+          maxSizeMB: 0.3,
+          maxWidthOrHeight: 1024,
           useWebWorker: false,
         });
         const reader = new FileReader();
@@ -119,16 +138,15 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
     }, 30);
 
     try {
+      // 1. استخراج بصمة الوجه من الصورة المرفوعة
       const imgElement = new Image();
       imgElement.src = image;
       await new Promise((resolve) => (imgElement.onload = resolve));
 
-      const detections = await faceapi
-        .detectSingleFace(imgElement)
-        .withFaceLandmarks()
-        .withFaceDescriptor();
-
-      if (!detections) {
+      const result = await human.detect(imgElement);
+      
+      // إذا لم يتم العثور على وجه
+      if (!result.face || result.face.length === 0 || !result.face[0].embedding) {
         clearInterval(countdownInterval);
         setProgress(75);
         setTimeout(() => {
@@ -138,9 +156,12 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
         return;
       }
 
-      const uploadedDescriptor = detections.descriptor;
-      const validCases = allCases.filter((c) => c.photoDataUrl);
-      const matches: { caseData: Case; distance: number }[] = [];
+      const uploadedDescriptor = result.face[0].embedding; // ⚡ بصمة 1024 رقم
+
+      // 2. مقارنة البصمة مع كل الحالات
+      // ⚡ فلترة ذكية: نبحث فقط في حالات الأشخاص اللي عندها صور
+      const validCases = allCases.filter((c) => c.photoDataUrl && c.category === "person");
+      const matches: { caseData: Case; similarity: number }[] = [];
 
       for (const c of validCases) {
         try {
@@ -148,32 +169,29 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
           caseImg.src = c.photoDataUrl!;
           await new Promise((resolve) => (caseImg.onload = resolve));
 
-          const caseDetections = await faceapi
-            .detectSingleFace(caseImg)
-            .withFaceLandmarks()
-            .withFaceDescriptor();
+          const caseResult = await human.detect(caseImg);
 
-          if (caseDetections) {
-            const distance = faceapi.euclideanDistance(
-              uploadedDescriptor,
-              caseDetections.descriptor
-            );
-            matches.push({ caseData: c, distance });
+          if (caseResult.face && caseResult.face.length > 0 && caseResult.face[0].embedding) {
+            // ⚡ حساب التشابه باستخدام Human
+            const similarity = human.match.similarity(uploadedDescriptor, caseResult.face[0].embedding);
+            matches.push({ caseData: c, similarity });
           }
         } catch (err) {
           console.warn("Error processing case:", c.id, err);
         }
       }
 
-      // ⚡ طباعة المسافات في الكونسول عشان نتأكد
-      matches.forEach(m => {
-        console.log(`Case: ${m.caseData.fullName || m.caseData.caseNumber}, Distance: ${m.distance.toFixed(3)}`);
-      });
-
+      // 3. ترتيب النتائج (الأعلى تشابهاً أولاً)
+      // Human يعطي نسبة من 0 إلى 1. نعرض فقط اللي تشابههم 0.5 أو أكثر
       const finalResults = matches
-        .filter((m) => m.distance < 0.75) // ⚡ رفعنا الحساسية من 0.6 إلى 0.75
-        .sort((a, b) => a.distance - b.distance)
+        .filter((m) => m.similarity > 0.55) // ⚡ رفعنا العتبة عشان نمنع المطابقات الخاطئة // ⚡ عتبة التشابه (قابلة للتعديل)
+        .sort((a, b) => b.similarity - a.similarity)
         .map((m) => m.caseData);
+
+      // طباعة النتائج في الكونسول للتشخيص
+      matches.forEach(m => {
+        console.log(`Case: ${m.caseData.fullName || m.caseData.caseNumber}, Similarity: ${m.similarity.toFixed(3)}`);
+      });
 
       clearInterval(countdownInterval);
       setProgress(75);
@@ -272,7 +290,7 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
                   {results.length === 0 ? (
                     <div style={{ textAlign: "center", padding: "2rem", background: "var(--bg-input)", borderRadius: "12px", border: "1px solid var(--border)" }}>
                       <p style={{ color: "var(--danger)", fontWeight: "bold", fontSize: "1.1rem", margin: 0 }}>حالة غير موجودة</p>
-                      <p style={{ color: "var(--text-muted)", fontSize: "0.85rem", marginTop: "0.5rem" }}>لم نتمكن من العثور على تطابق بنسبة 100% في النظام.</p>
+                      <p style={{ color: "var(--text-muted)", fontSize: "0.85rem", marginTop: "0.5rem" }}>لم نتمكن من العثور على تطابق بنسبة كافية في النظام.</p>
                     </div>
                   ) : (
                     <div style={{ display: "flex", flexDirection: "column", gap: "0.8rem" }}>
@@ -284,7 +302,7 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
                             <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>رقم الحالة: {c.caseNumber}</div>
                           </div>
                           <div style={{ background: "var(--success)", color: "white", padding: "0.2rem 0.6rem", borderRadius: "99px", fontSize: "0.8rem", fontWeight: "bold", alignSelf: "center" }}>
-                            100%
+                            مطابقة
                           </div>
                         </div>
                       ))}
