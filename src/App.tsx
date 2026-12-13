@@ -19,6 +19,9 @@ import AddCase from "./pages/admin/AddCase";
 import LiveMap from "./pages/admin/LiveMap";
 import Settings from "./pages/admin/Settings";
 import RouteRecorder from "./pages/admin/RouteRecorder";
+// 💬 استيراد صفحات الدردشة
+import AgentChat from "./pages/agent/AgentChat";
+import AdminChat from "./pages/admin/AdminChat";
 import { useAuth } from "./hooks/useAuth";
 import { useTheme } from "./hooks/useTheme";
 import { initSync } from "./offline/sync";
@@ -137,6 +140,18 @@ function App() {
           }
         />
 
+        {/* 💬 دردشة العنصر */}
+        <Route
+          path="/agent/chat"
+          element={
+            user && role === "agent" ? (
+              <AgentChat />
+            ) : (
+              <Navigate to="/login" replace />
+            )
+          }
+        />
+
         {/* لوحة الإدارة */}
         <Route
           path="/admin"
@@ -223,6 +238,18 @@ function App() {
           element={
             user && role === "admin" ? (
               <Settings />
+            ) : (
+              <Navigate to="/login" replace />
+            )
+          }
+        />
+
+        {/* 💬 دردشة الأدمن */}
+        <Route
+          path="/admin/chat"
+          element={
+            user && role === "admin" ? (
+              <AdminChat />
             ) : (
               <Navigate to="/login" replace />
             )

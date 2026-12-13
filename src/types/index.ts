@@ -217,4 +217,18 @@ export interface AuditLog {
   at: number;
   target?: string;
   details?: Record<string, unknown>;
+}// ═══════════════════════════════════════════
+// 💬 أنواع الدردشة (Chat)
+// ═══════════════════════════════════════════
+
+export interface ChatMessage {
+  id: string;
+  text: string;
+  senderId: string;
+  senderName: string;
+  senderRole: "agent" | "admin";
+  receiverId: string; // "public" للدردشة العامة، أو "code" العنصر للدردشة الخاصة
+  receiverName: string; // اسم المستلم
+  createdAt: number;
+  status: "sending" | "sent" | "failed";
 }

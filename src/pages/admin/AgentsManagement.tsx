@@ -43,8 +43,8 @@ const C = {
   warning: "var(--warning)",
 };
 
-// ⚡ 5 ثواني — عشان "متصل" يظهر فوراً
-const ONLINE_TIMEOUT_MS = 5 * 1000;
+// ⚡ 10 ثواني — مهلة مريحة تتحمل lag الشبكة وتمنع الوميض
+const ONLINE_TIMEOUT_MS = 10 * 1000;
 
 type FilterType = "all" | "online" | "offline";
 

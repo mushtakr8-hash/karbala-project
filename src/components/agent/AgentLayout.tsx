@@ -14,6 +14,7 @@ import {
   Sun,
   Moon,
   BookOpen,
+  MessageCircle, // 💬 أيقونة الدردشة
 } from "lucide-react";
 
 const C = {
@@ -106,7 +107,7 @@ export default function AgentLayout({
     { path: "/agent", icon: Home, label: "الرئيسية" },
     { path: "/agent/all-cases", icon: BookOpen, label: "السجل" },
     { path: "/agent/my-cases", icon: ClipboardList, label: "بلاغاتي" },
-    { path: "/agent/search", icon: Search, label: "بحث" },
+    { path: "/agent/chat", icon: MessageCircle, label: "الدردشة" }, // 💬 أضفنا الدردشة
     { path: "/agent/location", icon: MapPin, label: "موقعي" },
   ];
 

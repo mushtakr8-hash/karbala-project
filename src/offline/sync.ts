@@ -12,7 +12,8 @@ import {
   deleteCase,
   updateUserStatus,
 } from "../services/firestore";
-import type { Case, AgentLocation } from "../types";
+import { syncChatMessage } from "../services/chatService";
+import type { Case, AgentLocation, ChatMessage } from "../types";
 
 // ═══════════════════════════════════════════
 // حالة الشبكة والمزامنة
@@ -143,7 +144,6 @@ export async function queueUserStatus(
   status: "online" | "offline",
   location?: AgentLocation
 ): Promise<void> {
-  // ⚡ تنظيف location من undefined
   let cleanLocation: AgentLocation | undefined = undefined;
   if (location) {
     cleanLocation = {
@@ -242,6 +242,8 @@ async function processSyncItem(item: SyncQueueItem): Promise<boolean> {
         return await syncCaseItem(item);
       case "users":
         return await syncUserItem(item);
+      case "chat_messages": // ⚡ إضافة حالة الدردشة
+        return await syncChatMessage(item.data as ChatMessage);
       default:
         console.warn(`⚠️ نوع غير معروف: ${item.collection}`);
         return true;

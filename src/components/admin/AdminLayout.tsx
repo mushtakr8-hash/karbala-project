@@ -16,6 +16,7 @@ import {
   Moon,
   ChevronLeft,
   Route,
+  MessageCircle, // 💬 أيقونة الدردشة
 } from "lucide-react";
 
 const C = {
@@ -141,6 +142,11 @@ export default function AdminLayout({
       path: "/admin/cases",
       icon: ClipboardList,
       label: "الحالات",
+    },
+    {
+      path: "/admin/chat", // 💬 الدردشة للأدمن
+      icon: MessageCircle,
+      label: "الدردشة",
     },
     {
       path: "/admin/map",

@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import type { Case, User, AgentLocation, Session } from "../types";
+import type { Case, User, AgentLocation, Session, ChatMessage } from "../types";
 
 interface KarbalaDB extends DBSchema {
   cases: {
@@ -30,6 +30,12 @@ interface KarbalaDB extends DBSchema {
     key: string;
     value: { key: string; value: unknown };
   };
+  // 💬 جدول الدردشة
+  chat_messages: {
+    key: string;
+    value: ChatMessage;
+    indexes: { "by-createdAt": number };
+  };
 }
 
 export interface SyncQueueItem {
@@ -41,7 +47,8 @@ export interface SyncQueueItem {
     | "locations"
     | "audit_logs"
     | "settings"
-    | "sessions";
+    | "sessions"
+    | "chat_messages"; // 💬 أضفنا الدردشة للـ Queue
   docId: string;
   data: unknown;
   timestamp: number;
@@ -50,7 +57,7 @@ export interface SyncQueueItem {
 }
 
 const DB_NAME = "karbala-missing-db";
-const DB_VERSION = 2;
+const DB_VERSION = 3; // ⚡ رفعنا الإصدار عشان يتعرف على الجدول الجديد
 
 let dbInstance: IDBPDatabase<KarbalaDB> | null = null;
 
@@ -96,6 +103,14 @@ export async function getDB(): Promise<IDBPDatabase<KarbalaDB>> {
 
       if (!db.objectStoreNames.contains("settings")) {
         db.createObjectStore("settings", { keyPath: "key" });
+      }
+
+      // 💬 إنشاء جدول الدردشة
+      if (!db.objectStoreNames.contains("chat_messages")) {
+        const chatStore = db.createObjectStore("chat_messages", {
+          keyPath: "id",
+        });
+        chatStore.createIndex("by-createdAt", "createdAt");
       }
     },
   });
@@ -303,6 +318,34 @@ export async function getSettingLocal<T = unknown>(
 }
 
 // ═══════════════════════════════════════════
+// 💬 الدردشة (Chat)
+// ═══════════════════════════════════════════
+
+export async function saveChatMessageLocal(
+  message: ChatMessage
+): Promise<void> {
+  const db = await getDB();
+  await db.put("chat_messages", message);
+}
+
+export async function getAllChatMessagesLocal(): Promise<ChatMessage[]> {
+  const db = await getDB();
+  return db.getAllFromIndex("chat_messages", "by-createdAt");
+}
+
+export async function updateChatMessageStatusLocal(
+  id: string,
+  status: "sending" | "sent" | "failed"
+): Promise<void> {
+  const db = await getDB();
+  const message = await db.get("chat_messages", id);
+  if (message) {
+    message.status = status;
+    await db.put("chat_messages", message);
+  }
+}
+
+// ═══════════════════════════════════════════
 // حذف كل شيء
 // ═══════════════════════════════════════════
 
@@ -314,5 +357,6 @@ export async function clearAllLocal(): Promise<void> {
     db.clear("locations"),
     db.clear("sessions"),
     db.clear("syncQueue"),
+    db.clear("chat_messages"), // 💬 تنظيف رسائل الدردشة
   ]);
 }
