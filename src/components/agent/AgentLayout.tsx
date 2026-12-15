@@ -2,6 +2,7 @@ import { type ReactNode } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import { useTheme } from "../../hooks/useTheme";
+import { useUnreadChatCount } from "../../hooks/useUnreadChatCount"; // ⚡ استيراد الـ Hook
 import NotificationBell from "../common/NotificationBell";
 import toast from "react-hot-toast";
 import {
@@ -14,7 +15,7 @@ import {
   Sun,
   Moon,
   BookOpen,
-  MessageCircle, // 💬 أيقونة الدردشة
+  MessageCircle,
 } from "lucide-react";
 
 const C = {
@@ -96,6 +97,9 @@ export default function AgentLayout({
   const navigate = useNavigate();
   const location = useLocation();
 
+  // ⚡ عدد الرسائل غير المقروءة
+  const unreadChat = useUnreadChatCount();
+
   const handleLogout = async () => {
     if (!confirm("هل أنت متأكد من تسجيل الخروج؟")) return;
     await logout();
@@ -107,7 +111,7 @@ export default function AgentLayout({
     { path: "/agent", icon: Home, label: "الرئيسية" },
     { path: "/agent/all-cases", icon: BookOpen, label: "السجل" },
     { path: "/agent/my-cases", icon: ClipboardList, label: "بلاغاتي" },
-    { path: "/agent/chat", icon: MessageCircle, label: "الدردشة" }, // 💬 أضفنا الدردشة
+    { path: "/agent/chat", icon: MessageCircle, label: "الدردشة", isChat: true },
     { path: "/agent/location", icon: MapPin, label: "موقعي" },
   ];
 
@@ -148,13 +152,7 @@ export default function AgentLayout({
         >
           <CircularLogo src="/mustaq-logo.png" alt="مشتاق" />
 
-          <div
-            style={{
-              textAlign: "center",
-              minWidth: 0,
-              width: "100%",
-            }}
-          >
+          <div style={{ textAlign: "center", minWidth: 0, width: "100%" }}>
             <h1
               style={{
                 fontFamily: "'IBM Plex Sans Arabic', sans-serif",
@@ -227,9 +225,7 @@ export default function AgentLayout({
               width: "100%",
             }}
           >
-            <div
-              style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}
-            >
+            <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
               {showBack && (
                 <button
                   onClick={() => navigate(-1)}
@@ -259,9 +255,7 @@ export default function AgentLayout({
               </span>
             </div>
 
-            <div
-              style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}
-            >
+            <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
               <NotificationBell />
 
               <button
@@ -346,6 +340,7 @@ export default function AgentLayout({
                 key={item.path}
                 onClick={() => navigate(item.path)}
                 style={{
+                  position: "relative", // ⚡ عشان الشعار
                   display: "flex",
                   flexDirection: "column",
                   alignItems: "center",
@@ -361,7 +356,29 @@ export default function AgentLayout({
                   transition: "color 0.2s",
                 }}
               >
-                <Icon size={20} />
+                <div style={{ position: "relative" }}>
+                  <Icon size={20} />
+                  {item.isChat && unreadChat > 0 && (
+                    <span
+                      style={{
+                        position: "absolute",
+                        top: "-6px",
+                        right: "-10px",
+                        backgroundColor: C.danger,
+                        color: "#fff",
+                        borderRadius: "50%",
+                        padding: "1px 5px",
+                        fontSize: "0.6rem",
+                        fontWeight: "bold",
+                        minWidth: "16px",
+                        textAlign: "center",
+                        lineHeight: "1.2",
+                      }}
+                    >
+                      {unreadChat}
+                    </span>
+                  )}
+                </div>
                 <span>{item.label}</span>
               </button>
             );

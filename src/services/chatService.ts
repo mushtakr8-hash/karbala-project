@@ -9,12 +9,6 @@ import {
 } from "firebase/firestore";
 import { db } from "../firebase/config";
 import type { ChatMessage } from "../types";
-import { 
-  saveChatMessageLocal, 
-  getAllChatMessagesLocal, 
-  updateChatMessageStatusLocal,
-  addToSyncQueue
-} from "../offline/db";
 
 const COLLECTION = "chat_messages";
 
@@ -41,40 +35,20 @@ export async function sendMessage(
     receiverId,
     receiverName,
     createdAt: now,
-    status: "sending",
+    status: "sent",
   };
 
-  // 1. الحفظ المحلي الفوري
-  await saveChatMessageLocal(message);
-
-  // 2. الإرسال
   try {
-    if (navigator.onLine) {
-      await setDoc(doc(db, COLLECTION, messageId), {
-        ...message,
-        status: "sent",
-      });
-      await updateChatMessageStatusLocal(messageId, "sent");
-      return true;
-    } else {
-      await addToSyncQueue({
-        action: "create",
-        collection: "chat_messages",
-        docId: messageId,
-        data: message,
-        timestamp: now,
-      });
-      return true;
-    }
+    await setDoc(doc(db, COLLECTION, messageId), message);
+    return true;
   } catch (error) {
     console.error("Send message error:", error);
-    await updateChatMessageStatusLocal(messageId, "failed");
     return false;
   }
 }
 
 // ═══════════════════════════════════════════
-// ⚡ الاستماع لكل الرسائل (بدون فلترة في السيرفر)
+// ⚡ الاستماع لكل الرسائل (فوري بدون تأخير)
 // ═══════════════════════════════════════════
 export function subscribeToAllMessages(
   callback: (messages: ChatMessage[]) => void
@@ -82,7 +56,7 @@ export function subscribeToAllMessages(
   const q = query(
     collection(db, COLLECTION),
     orderBy("createdAt", "asc"),
-    limit(200) // نجيب آخر 200 رسالة فقط لضمان السرعة
+    limit(200)
   );
 
   return onSnapshot(q, (snapshot) => {
@@ -101,28 +75,72 @@ export function subscribeToAllMessages(
       };
     });
 
-    // تحديث الكاش المحلي
-    messages.forEach((msg) => saveChatMessageLocal(msg));
     callback(messages);
   }, (error) => {
     console.error("Chat subscription error:", error);
   });
 }
 
+// ═══════════════════════════════════════════
+// ⚡ تحميل الرسائل المحلية (اختياري)
+// ═══════════════════════════════════════════
 export async function loadLocalMessages(): Promise<ChatMessage[]> {
-  return await getAllChatMessagesLocal();
-}
-
-export async function syncChatMessage(message: ChatMessage): Promise<boolean> {
+  return [];
+}export async function syncChatMessage(message: ChatMessage): Promise<boolean> {
   try {
     await setDoc(doc(db, COLLECTION, message.id), {
       ...message,
       status: "sent",
     });
-    await updateChatMessageStatusLocal(message.id, "sent");
     return true;
   } catch (error) {
     console.error("Sync chat message error:", error);
+    return false;
+  }
+}import { deleteDoc, getDocs, where, writeBatch } from "firebase/firestore";
+
+// ═══════════════════════════════════════════
+// ⚡ مسح المحادثة (للأدمن فقط)
+// ═══════════════════════════════════════════
+export async function clearConversation(
+  type: "public" | "private",
+  userId: string,
+  targetId?: string
+): Promise<boolean> {
+  try {
+    let q;
+    if (type === "public") {
+      q = query(collection(db, COLLECTION), where("receiverId", "==", "public"));
+    } else {
+      if (!targetId) return false;
+      // نجيب كل الرسائل بين الطرفين (نستخدم query بدون where عشان ما يحتاج composite index)
+      const allSnap = await getDocs(query(collection(db, COLLECTION)));
+      const batch = writeBatch(db);
+      let count = 0;
+
+      allSnap.docs.forEach((docSnap) => {
+        const data = docSnap.data();
+        const isBetween =
+          (String(data.senderId) === String(userId) && String(data.receiverId) === String(targetId)) ||
+          (String(data.senderId) === String(targetId) && String(data.receiverId) === String(userId));
+
+        if (isBetween) {
+          batch.delete(docSnap.ref);
+          count++;
+        }
+      });
+
+      if (count > 0) await batch.commit();
+      return true;
+    }
+
+    const snap = await getDocs(q);
+    const batch = writeBatch(db);
+    snap.docs.forEach((docSnap) => batch.delete(docSnap.ref));
+    await batch.commit();
+    return true;
+  } catch (error) {
+    console.error("Clear conversation error:", error);
     return false;
   }
 }

@@ -2,6 +2,7 @@ import { type ReactNode, useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import { useTheme } from "../../hooks/useTheme";
+import { useUnreadChatCount } from "../../hooks/useUnreadChatCount"; // ⚡ استيراد الـ Hook
 import OnlineStatus from "../common/OnlineStatus";
 import NotificationBell from "../common/NotificationBell";
 import toast from "react-hot-toast";
@@ -16,7 +17,7 @@ import {
   Moon,
   ChevronLeft,
   Route,
-  MessageCircle, // 💬 أيقونة الدردشة
+  MessageCircle,
 } from "lucide-react";
 
 const C = {
@@ -109,6 +110,9 @@ export default function AdminLayout({
   const navigate = useNavigate();
   const location = useLocation();
 
+  // ⚡ عدد الرسائل غير المقروءة
+  const unreadChat = useUnreadChatCount();
+
   const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
 
   useEffect(() => {
@@ -127,42 +131,13 @@ export default function AdminLayout({
   };
 
   const navItems = [
-    {
-      path: "/admin",
-      icon: LayoutDashboard,
-      label: "الإحصائيات",
-      exact: true,
-    },
-    {
-      path: "/admin/agents",
-      icon: Users,
-      label: "العناصر",
-    },
-    {
-      path: "/admin/cases",
-      icon: ClipboardList,
-      label: "الحالات",
-    },
-    {
-      path: "/admin/chat", // 💬 الدردشة للأدمن
-      icon: MessageCircle,
-      label: "الدردشة",
-    },
-    {
-      path: "/admin/map",
-      icon: Map,
-      label: "الخريطة",
-    },
-    {
-      path: "/admin/route-recorder",
-      icon: Route,
-      label: "مسجّل المسار",
-    },
-    {
-      path: "/admin/settings",
-      icon: Settings,
-      label: "الإعدادات",
-    },
+    { path: "/admin", icon: LayoutDashboard, label: "الإحصائيات", exact: true },
+    { path: "/admin/agents", icon: Users, label: "العناصر" },
+    { path: "/admin/cases", icon: ClipboardList, label: "الحالات" },
+    { path: "/admin/chat", icon: MessageCircle, label: "الدردشة", isChat: true },
+    { path: "/admin/map", icon: Map, label: "الخريطة" },
+    { path: "/admin/route-recorder", icon: Route, label: "مسجّل المسار" },
+    { path: "/admin/settings", icon: Settings, label: "الإعدادات" },
   ];
 
   const isActive = (path: string, exact?: boolean) => {
@@ -198,6 +173,7 @@ export default function AdminLayout({
               key={item.path}
               onClick={() => navigate(item.path)}
               style={{
+                position: "relative",
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
@@ -213,7 +189,29 @@ export default function AdminLayout({
                 transition: "color 0.2s",
               }}
             >
-              <Icon size={20} />
+              <div style={{ position: "relative" }}>
+                <Icon size={20} />
+                {item.isChat && unreadChat > 0 && (
+                  <span
+                    style={{
+                      position: "absolute",
+                      top: "-6px",
+                      right: "-10px",
+                      backgroundColor: C.danger,
+                      color: "#fff",
+                      borderRadius: "50%",
+                      padding: "1px 5px",
+                      fontSize: "0.6rem",
+                      fontWeight: "bold",
+                      minWidth: "16px",
+                      textAlign: "center",
+                      lineHeight: "1.2",
+                    }}
+                  >
+                    {unreadChat}
+                  </span>
+                )}
+              </div>
               <span>{item.label}</span>
             </button>
           );
@@ -369,6 +367,7 @@ export default function AdminLayout({
                 key={item.path}
                 onClick={() => navigate(item.path)}
                 style={{
+                  position: "relative",
                   display: "flex",
                   alignItems: "center",
                   gap: "0.75rem",
@@ -403,7 +402,24 @@ export default function AdminLayout({
               >
                 <Icon size={18} />
                 <span>{item.label}</span>
-                {active && (
+                {item.isChat && unreadChat > 0 && (
+                  <span
+                    style={{
+                      backgroundColor: C.danger,
+                      color: "#fff",
+                      borderRadius: "50%",
+                      padding: "2px 7px",
+                      fontSize: "0.65rem",
+                      fontWeight: "bold",
+                      marginRight: "auto",
+                      minWidth: "20px",
+                      textAlign: "center",
+                    }}
+                  >
+                    {unreadChat}
+                  </span>
+                )}
+                {active && !item.isChat && (
                   <ChevronLeft size={14} style={{ marginRight: "auto" }} />
                 )}
               </button>
@@ -546,11 +562,7 @@ export default function AdminLayout({
               </div>
 
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                <CircularLogo
-                  src="/karbala-1129-logo.png"
-                  alt="1129"
-                  size={48}
-                />
+                <CircularLogo src="/karbala-1129-logo.png" alt="1129" size={48} />
               </div>
             </div>
 
