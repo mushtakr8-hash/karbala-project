@@ -1,8 +1,7 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import AgentLayout from "../../components/agent/AgentLayout";
-import { getAllCasesLocal } from "../../offline/db";
 import { subscribeToCases } from "../../services/firestore";
 import type { Case } from "../../types";
 import {
@@ -41,21 +40,7 @@ export default function MyCases() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadLocal = useCallback(async () => {
-    try {
-      const local = await getAllCasesLocal();
-      setAllCases(local);
-      setLoading(false);
-    } catch (err) {
-      console.error("Local load error:", err);
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadLocal();
-  }, [loadLocal]);
-
+  // ⚡ الاستماع المباشر من Firebase (يشمل الصور)
   useEffect(() => {
     const unsubscribe = subscribeToCases((remoteCases) => {
       setAllCases(remoteCases);
@@ -66,7 +51,7 @@ export default function MyCases() {
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await loadLocal();
+    // ننتظر شوية عشان نعطي إحساس بالتحديث
     setTimeout(() => setRefreshing(false), 500);
   };
 

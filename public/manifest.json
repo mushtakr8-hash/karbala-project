@@ -1,0 +1,22 @@
+{
+  "name": "مركز المفقودين - الإسكندرية",
+  "short_name": "المفقودين",
+  "description": "نظام إدارة وتسجيل الحالات المفقودة والعثور",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0A1420",
+  "theme_color": "#C9A227",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

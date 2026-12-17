@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { useAuth } from "../../hooks/useAuth";
 import { sendMessage, subscribeToAllMessages, clearConversation } from "../../services/chatService";
 import type { ChatMessage, User } from "../../types";
-import { Send, Wifi, WifiOff, CheckCheck, Users, User as UserIcon, ArrowRight, Trash2, Clock } from "lucide-react";
+import { Send, Wifi, WifiOff, CheckCheck, Users, User as UserIcon, ArrowRight, Trash2 } from "lucide-react";
 import { subscribeToUsers } from "../../services/firestore";
 import toast from "react-hot-toast";
 
@@ -39,6 +39,7 @@ export default function ChatUI() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [loading, setLoading] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const chatBodyRef = useRef<HTMLDivElement>(null);
 
   const [tab, setTab] = useState<"public" | "private">("public");
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
@@ -78,7 +79,7 @@ export default function ChatUI() {
     };
   }, []);
 
-  // 3. الاستماع الفوري
+  // 3. الاستماع الفوري للرسائل
   useEffect(() => {
     const unsub = subscribeToAllMessages((msgs) => {
       setAllMessages(msgs);
@@ -138,10 +139,16 @@ export default function ChatUI() {
     });
   }, [allMessages, tab, selectedUser, user]);
 
-  // 6. النزول لآخر رسالة وتحديث وقت القراءة
+  // 6. التمرير: نزل لآخر رسالة عند التغيير فقط (وبهدوء)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const timer = setTimeout(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [displayedMessages.length, tab, selectedUser]);
 
+  // 7. تحديث وقت القراءة (مفصول عن التمرير)
+  useEffect(() => {
     if (displayedMessages.length > 0) {
       const lastMsg = displayedMessages[displayedMessages.length - 1];
       if (tab === "public") {
@@ -156,7 +163,7 @@ export default function ChatUI() {
     }
   }, [displayedMessages, tab, selectedUser]);
 
-  // 7. إرسال الرسالة
+  // 8. إرسال الرسالة
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputText.trim() || !user) return;
@@ -174,7 +181,7 @@ export default function ChatUI() {
     );
   };
 
-  // 8. مسح المحادثة (للأدمن فقط)
+  // 9. مسح المحادثة (للأدمن فقط)
   const handleClear = async () => {
     if (!user || user.role !== "admin") return;
     if (!confirm("هل أنت متأكد من مسح هذه المحادثة بالكامل؟")) return;
@@ -294,8 +301,10 @@ export default function ChatUI() {
         </div>
       </div>
 
-      {/* ⚡ جسم الدردشة مع الستايل الجديد */}
+      {/* ⚡ جسم الدردشة مع key عشان التمرير يرجع للأعلى عند تبديل التبويب */}
       <div
+        key={`${tab}-${selectedUser?.code || "public"}`}
+        ref={chatBodyRef}
         style={{
           flex: 1,
           overflowY: "auto",
@@ -329,7 +338,6 @@ export default function ChatUI() {
                   marginTop: isConsecutive ? "0" : "0.5rem",
                 }}
               >
-                {/* اسم المرسل (فقط للطرف الثاني وفي أول رسالة من تسلسل) */}
                 {!isMe && !isConsecutive && (
                   <span
                     style={{
@@ -347,7 +355,6 @@ export default function ChatUI() {
                   </span>
                 )}
 
-                {/* الفقاعة */}
                 <div
                   style={{
                     maxWidth: "75%",
@@ -355,7 +362,7 @@ export default function ChatUI() {
                     backgroundColor: isMe
                       ? isAdmin
                         ? C.gold
-                        : "#075E54" // أخضر واتساب
+                        : "#075E54"
                       : "var(--bg-secondary)",
                     color: isMe
                       ? isAdmin
@@ -369,52 +376,19 @@ export default function ChatUI() {
                     borderBottomRightRadius: isMe ? "4px" : "14px",
                     borderBottomLeftRadius: !isMe ? "4px" : "14px",
                     border: isMe ? "none" : `1px solid ${C.border}`,
-                    boxShadow: isMe
-                      ? "0 2px 4px rgba(0,0,0,0.2)"
-                      : "0 1px 2px rgba(0,0,0,0.1)",
+                    boxShadow: isMe ? "0 2px 4px rgba(0,0,0,0.2)" : "0 1px 2px rgba(0,0,0,0.1)",
                     position: "relative",
                     direction: "rtl",
                   }}
                 >
-                  {/* نص الرسالة */}
-                  <p
-                    style={{
-                      margin: 0,
-                      fontSize: "0.9rem",
-                      lineHeight: "1.5",
-                      wordBreak: "break-word",
-                      whiteSpace: "pre-wrap",
-                      color: isMe ? (isAdmin ? "#0A1420" : "#FFFFFF") : C.textPrimary,
-                    }}
-                  >
+                  <p style={{ margin: 0, fontSize: "0.9rem", lineHeight: "1.5", wordBreak: "break-word", whiteSpace: "pre-wrap", color: isMe ? (isAdmin ? "#0A1420" : "#FFFFFF") : C.textPrimary }}>
                     {msg.text}
                   </p>
 
-                  {/* الوقت + علامة القراءة */}
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "flex-end",
-                      gap: "0.25rem",
-                      marginTop: "0.15rem",
-                      opacity: 0.7,
-                    }}
-                  >
-                    <span style={{ fontSize: "0.6rem", fontWeight: "600" }}>
-                      {formatTime(msg.createdAt)}
-                    </span>
-                    {isMe && (
-                      <>
-                        {msg.status === "sending" && <Clock size={12} />}
-                        {msg.status === "sent" && (
-                          <CheckCheck
-                            size={14}
-                            style={{ color: isMe ? (isAdmin ? "#0A1420" : "#53BDEB") : C.textMuted }}
-                          />
-                        )}
-                        {msg.status === "failed" && <span style={{ color: "#FF4444", fontSize: "0.7rem" }}>!</span>}
-                      </>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "0.25rem", marginTop: "0.15rem", opacity: 0.7 }}>
+                    <span style={{ fontSize: "0.6rem", fontWeight: "600" }}>{formatTime(msg.createdAt)}</span>
+                    {isMe && msg.status === "sent" && (
+                      <CheckCheck size={14} style={{ color: isMe ? (isAdmin ? "#0A1420" : "#53BDEB") : C.textMuted }} />
                     )}
                   </div>
                 </div>
@@ -425,58 +399,17 @@ export default function ChatUI() {
         <div ref={messagesEndRef} />
       </div>
 
-      {/* حقل الإرسال */}
-      <form
-        onSubmit={handleSend}
-        style={{
-          padding: "0.75rem",
-          borderTop: `2px solid ${C.border}`,
-          display: "flex",
-          gap: "0.5rem",
-          backgroundColor: C.bgCard,
-          alignItems: "center",
-        }}
-      >
+      <form onSubmit={handleSend} style={{ padding: "0.75rem", borderTop: `2px solid ${C.border}`, display: "flex", gap: "0.5rem", backgroundColor: C.bgCard, alignItems: "center" }}>
         <input
           type="text"
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}
           placeholder="اكتب رسالة..."
-          style={{
-            flex: 1,
-            backgroundColor: C.bgInput,
-            border: `2px solid ${C.border}`,
-            borderRadius: "24px",
-            padding: "0.75rem 1rem",
-            color: C.textPrimary,
-            fontSize: "0.9rem",
-            outline: "none",
-            fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-            transition: "border-color 0.2s",
-          }}
+          style={{ flex: 1, backgroundColor: C.bgInput, border: `2px solid ${C.border}`, borderRadius: "24px", padding: "0.75rem 1rem", color: C.textPrimary, fontSize: "0.9rem", outline: "none", fontFamily: "'IBM Plex Sans Arabic', sans-serif", transition: "border-color 0.2s" }}
           onFocus={(e) => e.target.style.borderColor = C.gold}
           onBlur={(e) => e.target.style.borderColor = C.border}
         />
-        <button
-          type="submit"
-          disabled={!inputText.trim()}
-          style={{
-            width: "46px",
-            height: "46px",
-            borderRadius: "50%",
-            border: "none",
-            backgroundColor: C.gold,
-            color: "#0A1420",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: inputText.trim() ? "pointer" : "not-allowed",
-            opacity: inputText.trim() ? 1 : 0.5,
-            transition: "all 0.2s",
-            flexShrink: 0,
-            boxShadow: inputText.trim() ? "0 4px 12px rgba(201, 162, 39, 0.4)" : "none",
-          }}
-        >
+        <button type="submit" disabled={!inputText.trim()} style={{ width: "46px", height: "46px", borderRadius: "50%", border: "none", backgroundColor: C.gold, color: "#0A1420", display: "flex", alignItems: "center", justifyContent: "center", cursor: inputText.trim() ? "pointer" : "not-allowed", opacity: inputText.trim() ? 1 : 0.5, transition: "all 0.2s", flexShrink: 0, boxShadow: inputText.trim() ? "0 4px 12px rgba(201, 162, 39, 0.4)" : "none" }}>
           <Send size={20} style={{ transform: "rotate(180deg)" }} />
         </button>
       </form>

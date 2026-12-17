@@ -7,11 +7,14 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "autoUpdate",
-      includeAssets: ["favicon.svg", "icons.svg"],
+      includeAssets: ["favicon.png", "icons.svg"],
+      workbox: {
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024, // 5 ميجا
+      },
       manifest: {
-        name: "مفقودين الأربعين",
-        short_name: "مفقودين",
-        description: "نظام إدارة الحالات المفقودة والعثور",
+        name: "مركز المفقودين - الإسكندرية",
+        short_name: "المفقودين",
+        description: "نظام إدارة وتسجيل الحالات المفقودة والعثور",
         theme_color: "#0A1420",
         background_color: "#0A1420",
         display: "standalone",
@@ -20,12 +23,12 @@ export default defineConfig({
         lang: "ar",
         icons: [
           {
-            src: "/karbala-1129-logo.png",
+            src: "/favicon.png",
             sizes: "192x192",
             type: "image/png",
           },
           {
-            src: "/karbala-1129-logo.png",
+            src: "/favicon.png",
             sizes: "512x512",
             type: "image/png",
           },
@@ -34,13 +37,7 @@ export default defineConfig({
     }),
   ],
   server: {
-    host: true,
-    port: 5173,
-    strictPort: false,
     allowedHosts: [
-      ".ngrok-free.app",
-      ".ngrok-free.dev",
-      ".ngrok.io",
       "localhost",
       "192.168.3.96",
     ],

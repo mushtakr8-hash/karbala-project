@@ -115,11 +115,11 @@ export default function CaseDetail() {
     const load = async () => {
       if (!id) return;
 
-      try {
+        try {
         const remote = await getCase(id);
         if (remote) {
           setCaseData(remote);
-          await saveCaseLocal(remote);
+          // ⚡ لا نحفظ في IndexedDB لتجنب مشاكل الصور الكبيرة
           setLoading(false);
           return;
         }
