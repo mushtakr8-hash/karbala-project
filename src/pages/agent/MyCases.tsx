@@ -40,7 +40,7 @@ export default function MyCases() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  // ⚡ الاستماع المباشر من Firebase (يشمل الصور)
+  // ⚡ الاستماع المباشر من Firebase (يشمل الصور والتحديثات الفورية)
   useEffect(() => {
     const unsubscribe = subscribeToCases((remoteCases) => {
       setAllCases(remoteCases);
@@ -51,7 +51,6 @@ export default function MyCases() {
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    // ننتظر شوية عشان نعطي إحساس بالتحديث
     setTimeout(() => setRefreshing(false), 500);
   };
 
