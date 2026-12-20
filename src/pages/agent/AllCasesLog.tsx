@@ -27,6 +27,7 @@ import {
   Shirt,
   Box,
 } from "lucide-react";
+import ImageViewer from "../../components/common/ImageViewer";
 
 const C = {
   bgCard: "var(--bg-card)",
@@ -100,6 +101,7 @@ function BelongingIcon({
 }
 
 export default function AllCasesLog() {
+    const [viewerImage, setViewerImage] = useState<string | null>(null);
   const navigate = useNavigate();
 
   const [cases, setCases] = useState<Case[]>([]);
@@ -344,10 +346,16 @@ export default function AllCasesLog() {
                 c.reportedByName
               }
               onClick={() => navigate(`/agent/case/${c.id}`)}
+                  onViewImage={(img) => setViewerImage(img)}
             />
           ))}
         </div>
       )}
+            <ImageViewer
+        isOpen={!!viewerImage}
+        imageUrl={viewerImage}
+        onClose={() => setViewerImage(null)}
+      />
     </AgentLayout>
   );
 }
@@ -360,10 +368,12 @@ function CaseCard({
   caseData,
   reporterName,
   onClick,
+  onViewImage,
 }: {
   caseData: Case;
   reporterName: string;
   onClick: () => void;
+  onViewImage: (url: string) => void;
 }) {
   const isLost = caseData.type === "lost";
   const isDelivered = caseData.status === "delivered";
@@ -412,20 +422,25 @@ function CaseCard({
       }}
     >
       {/* ⚡ الصورة إذا موجودة، أو الأيقونة */}
-      {caseData.photoDataUrl ? (
-        <img
-          src={caseData.photoDataUrl}
-          alt="صورة الحالة"
-          style={{
-            width: "44px",
-            height: "44px",
-            borderRadius: "10px",
-            objectFit: "cover",
-            border: `2px solid ${isBelonging ? C.info : typeColor}60`,
-            flexShrink: 0,
-          }}
-        />
-      ) : (
+             {caseData.photoDataUrl ? (
+          <img
+            src={caseData.photoDataUrl}
+            alt="صورة"
+            onClick={(e) => {
+              e.stopPropagation();
+              onViewImage(caseData.photoDataUrl!);
+            }}
+            style={{
+              width: "44px",
+              height: "44px",
+              borderRadius: "10px",
+              objectFit: "cover",
+              cursor: "zoom-in",
+              border: `2px solid ${isBelonging ? C.info : typeColor}60`,
+              flexShrink: 0,
+            }}
+          />
+        ) : (
         <div
           style={{
             width: "44px",

@@ -1,7 +1,7 @@
 import { queueUserStatus } from "../offline/sync";
 import { saveLocationLocal } from "../offline/db";
 
-const LOCATION_INTERVAL_MS = 5 * 60 * 1000;
+const LOCATION_INTERVAL_MS = 60 * 1000; // دقيقة واحدة
 
 let intervalId: number | null = null;
 let currentAgentCode: string | null = null;
@@ -16,7 +16,7 @@ export function startAutoLocation(
   currentAgentCode = agentCode;
   lastPillar = pillar;
 
-  console.log(`📍 بدء إرسال الموقع التلقائي كل 5 دقائق للعنصر ${agentCode}`);
+  console.log(`📍 بدء إرسال الموقع التلقائي كل دقيقة للعنصر ${agentCode}`);
 
   sendLocationNow();
 
