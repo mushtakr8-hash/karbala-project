@@ -41,6 +41,20 @@ function secondsToHMS(totalSeconds: number) {
 }
 
 export default function AgentDashboard() {
+    // ⚡ طلب صلاحية الموقع فوراً عند فتح التطبيق
+  useEffect(() => {
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          console.log("✅ تم منح صلاحية الموقع:", pos.coords.latitude, pos.coords.longitude);
+        },
+        (err) => {
+          console.warn("⚠️ صلاحية الموقع:", err.message);
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    }
+  }, []);
   const { user } = useAuth();
   const navigate = useNavigate();
   const [, setTick] = useState(0);
