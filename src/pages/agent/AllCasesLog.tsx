@@ -46,7 +46,6 @@ const C = {
   warning: "var(--warning)",
 };
 
-// ⚡ أنواع الفلاتر — 7 فلاتر (مطابقة للحاسوب)
 type FilterType =
   | "all"
   | "person"
@@ -181,7 +180,6 @@ export default function AllCasesLog() {
     };
   }, [cases]);
 
-  // ⚡ 7 فلاتر — مطابقة للابتوب
   const filters: { key: FilterType; label: string; color: string }[] = [
     { key: "all", label: `الكل (${stats.total})`, color: C.gold },
     { key: "person", label: `أشخاص (${stats.person})`, color: C.warning },
@@ -282,7 +280,7 @@ export default function AllCasesLog() {
           )}
         </div>
 
-        {/* ⚡ 7 فلاتر — تظهر كاملة على الجوال */}
+        {/* الفلاتر */}
         <div
           style={{
             display: "flex",
@@ -318,7 +316,6 @@ export default function AllCasesLog() {
         </div>
       </div>
 
-      {/* النتائج */}
       {loading ? (
         <EmptyState text="جارٍ التحميل..." />
       ) : filteredCases.length === 0 ? (
@@ -356,7 +353,7 @@ export default function AllCasesLog() {
 }
 
 // ═══════════════════════════════════════════
-// بطاقة الحالة
+// بطاقة الحالة (مع الصورة)
 // ═══════════════════════════════════════════
 
 function CaseCard({
@@ -414,34 +411,48 @@ function CaseCard({
         e.currentTarget.style.backgroundColor = C.bgCard;
       }}
     >
-      {/* الأيقونة */}
-      <div
-        style={{
-          width: "44px",
-          height: "44px",
-          borderRadius: "10px",
-          backgroundColor: isBelonging
-            ? "rgba(59, 130, 246, 0.15)"
-            : `${typeColor}20`,
-          border: isBelonging
-            ? `2px solid rgba(59, 130, 246, 0.5)`
-            : `2px solid ${typeColor}60`,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          color: isBelonging ? C.info : typeColor,
-          flexShrink: 0,
-        }}
-      >
-        {isBelonging ? (
-          <BelongingIcon type={caseData.belongingType} size={20} />
-        ) : (
-          <TypeIcon size={20} />
-        )}
-      </div>
+      {/* ⚡ الصورة إذا موجودة، أو الأيقونة */}
+      {caseData.photoDataUrl ? (
+        <img
+          src={caseData.photoDataUrl}
+          alt="صورة الحالة"
+          style={{
+            width: "44px",
+            height: "44px",
+            borderRadius: "10px",
+            objectFit: "cover",
+            border: `2px solid ${isBelonging ? C.info : typeColor}60`,
+            flexShrink: 0,
+          }}
+        />
+      ) : (
+        <div
+          style={{
+            width: "44px",
+            height: "44px",
+            borderRadius: "10px",
+            backgroundColor: isBelonging
+              ? "rgba(59, 130, 246, 0.15)"
+              : `${typeColor}20`,
+            border: isBelonging
+              ? `2px solid rgba(59, 130, 246, 0.5)`
+              : `2px solid ${typeColor}60`,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: isBelonging ? C.info : typeColor,
+            flexShrink: 0,
+          }}
+        >
+          {isBelonging ? (
+            <BelongingIcon type={caseData.belongingType} size={20} />
+          ) : (
+            <TypeIcon size={20} />
+          )}
+        </div>
+      )}
 
       <div style={{ flex: 1, minWidth: 0 }}>
-        {/* العنوان الرئيسي */}
         <h3
           style={{
             fontSize: "0.95rem",
@@ -457,7 +468,6 @@ function CaseCard({
           {primaryTitle}
         </h3>
 
-        {/* السطر الثاني */}
         {secondaryLine && (
           <p
             style={{
@@ -475,7 +485,6 @@ function CaseCard({
           </p>
         )}
 
-        {/* الشارات */}
         <div
           style={{
             display: "flex",
