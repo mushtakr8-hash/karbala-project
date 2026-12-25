@@ -415,12 +415,10 @@ ${caseData.status === "delivered" && caseData.delivery ? `✅ تم التسلي�
             </button>
           )}
 
-          {!isDelivered && (
-            <button onClick={handleDelete} disabled={saving} style={{ padding: "0.7rem 0.9rem", borderRadius: "10px", fontWeight: "800", fontSize: "0.78rem", border: `2px solid ${C.danger}`, backgroundColor: "rgba(220, 38, 38, 0.1)", color: C.danger, cursor: saving ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "0.4rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif", opacity: saving ? 0.6 : 1 }}>
-              <Trash2 size={16} />
-              حذف
-            </button>
-          )}
+          <button onClick={handleDelete} disabled={saving} style={{ padding: "0.7rem 0.9rem", borderRadius: "10px", fontWeight: "800", fontSize: "0.78rem", border: `2px solid ${C.danger}`, backgroundColor: "rgba(220, 38, 38, 0.1)", color: C.danger, cursor: saving ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "0.4rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif", opacity: saving ? 0.6 : 1 }}>
+  <Trash2 size={16} />
+  حذف
+</button>
         </div>
 
         {isDelivered && (
