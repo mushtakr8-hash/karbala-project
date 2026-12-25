@@ -87,14 +87,13 @@ export default function Search() {
       const q = query.trim().toLowerCase();
       result = result.filter(
         (c) =>
-          c.fullName.toLowerCase().includes(q) ||
+          (c.fullName || "").toLowerCase().includes(q) ||
           c.caseNumber.toLowerCase().includes(q) ||
           String(c.age).includes(q) ||
-          c.province.toLowerCase().includes(q) ||
+          (c.province || "").toLowerCase().includes(q) ||
           String(c.currentPillar).includes(q)
       );
     }
-
     // ترتيب: الأحدث أولاً
     return result.sort((a, b) => b.reportedAt - a.reportedAt);
   }, [cases, query, filter]);

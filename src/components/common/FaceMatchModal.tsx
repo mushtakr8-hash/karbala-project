@@ -65,20 +65,29 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
     }
   }, [isOpen]);
 
-  const startCamera = async () => {
+
+       const startCamera = async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ 
-        video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } } 
+      // ⚡ نطلب الكاميرا الخلفية على الموبايل
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
       });
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         setIsCameraOn(true);
       }
-    } catch (err) {
-      alert("لا يمكن الوصول للكاميرا. تأكد من إعطاء الصلاحيات.");
+    } catch (err: any) {
+      console.error("Camera error:", err);
+      // ⚡ رسالة أوضح للمستخدم
+      if (err.name === "NotAllowedError") {
+        alert("⚠️ يجب السماح بالوصول للكاميرا من إعدادات المتصفح");
+      } else if (err.name === "NotFoundError") {
+        alert("⚠️ لا توجد كاميرا متاحة على هذا الجهاز");
+      } else {
+        alert("⚠️ تعذر فتح الكاميرا: " + err.message);
+      }
     }
   };
-
   const stopCamera = () => {
     if (videoRef.current && videoRef.current.srcObject) {
       const stream = videoRef.current.srcObject as MediaStream;

@@ -43,12 +43,10 @@ const C = {
   warning: "var(--warning)",
 };
 
-// ⚡ 10 ثواني — مهلة مريحة تتحمل lag الشبكة وتمنع الوميض
 const ONLINE_TIMEOUT_MS = 10 * 1000;
 
 type FilterType = "all" | "online" | "offline";
 
-// ⚡ تم إزالة كلمة export من هنا لحل مشكلة الـ Fast Refresh
 function getEffectiveStatus(user: User): "online" | "offline" {
   if (user.status !== "online") return "offline";
   const now = Date.now();
@@ -71,7 +69,6 @@ export default function AgentsManagement() {
   const [filter, setFilter] = useState<FilterType>(initialFilter);
   const [, setTick] = useState(0);
 
-  // ⚡ نبضة كل 1 ثانية عشان "متصل" يتحدث فوراً
   useEffect(() => {
     const interval = window.setInterval(() => setTick((t) => t + 1), 1000);
     return () => clearInterval(interval);
@@ -90,7 +87,6 @@ export default function AgentsManagement() {
     return unsubscribe;
   }, []);
 
-  // ⚡ تحميل جلسات كل عنصر
   useEffect(() => {
     const loadSessions = async () => {
       const agents = users.filter((u) => u.role === "agent");
@@ -152,7 +148,8 @@ export default function AgentsManagement() {
       );
     }
 
-    return result.sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+    // ⚡ ترتيب ثابت حسب رمز العنصر (code) بدل lastSeenAt
+    return result.sort((a, b) => String(a.code).localeCompare(String(b.code)));
   }, [users, query, filter]);
 
   const stats = useMemo(() => {
@@ -350,16 +347,14 @@ export default function AgentsManagement() {
         <AddAgentModal
           onClose={() => setShowAdd(false)}
           existingCodes={users.map((u) => u.code)}
-          existingEmployeeIds={users.map((u) => u.employeeId).filter(Boolean) as string[]}
+          existingEmployeeIds={
+            users.map((u) => u.employeeId).filter(Boolean) as string[]
+          }
         />
       )}
     </AdminLayout>
   );
 }
-
-// ═══════════════════════════════════════════
-// بطاقة عنصر
-// ═══════════════════════════════════════════
 
 function AgentCard({
   user,
@@ -412,22 +407,35 @@ function AgentCard({
           marginBottom: "0.75rem",
         }}
       >
-        {/* ⚡ تم إزالة الإيموجي واستبداله بنقطة */}
         <div
           style={{
             width: "52px",
             height: "52px",
             borderRadius: "12px",
-            backgroundColor: isOnline ? "rgba(16, 185, 129, 0.2)" : "rgba(100, 116, 139, 0.15)",
-            border: `3px solid ${isOnline ? "#10B981" : "rgba(100, 116, 139, 0.4)"}`,
+            backgroundColor: isOnline
+              ? "rgba(16, 185, 129, 0.2)"
+              : "rgba(100, 116, 139, 0.15)",
+            border: `3px solid ${
+              isOnline ? "#10B981" : "rgba(100, 116, 139, 0.4)"
+            }`,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
             flexShrink: 0,
-            boxShadow: isOnline ? "0 0 12px rgba(16, 185, 129, 0.5)" : "none",
+            boxShadow: isOnline
+              ? "0 0 12px rgba(16, 185, 129, 0.5)"
+              : "none",
           }}
         >
-          <div style={{ width: "16px", height: "16px", borderRadius: "50%", backgroundColor: isOnline ? "#10B981" : "#64748B", boxShadow: isOnline ? "0 0 8px #10B981" : "none" }} />
+          <div
+            style={{
+              width: "16px",
+              height: "16px",
+              borderRadius: "50%",
+              backgroundColor: isOnline ? "#10B981" : "#64748B",
+              boxShadow: isOnline ? "0 0 8px #10B981" : "none",
+            }}
+          />
         </div>
 
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -474,8 +482,12 @@ function AgentCard({
                 color: isOnline ? "#FFFFFF" : C.textMuted,
                 padding: "0.2rem 0.6rem",
                 borderRadius: "999px",
-                backgroundColor: isOnline ? "#10B981" : "rgba(100, 116, 139, 0.2)",
-                border: `1px solid ${isOnline ? "#10B981" : "rgba(100, 116, 139, 0.3)"}`,
+                backgroundColor: isOnline
+                  ? "#10B981"
+                  : "rgba(100, 116, 139, 0.2)",
+                border: `1px solid ${
+                  isOnline ? "#10B981" : "rgba(100, 116, 139, 0.3)"
+                }`,
               }}
             >
               {isOnline ? "متصل الآن" : isStale ? "متصل سابقاً" : "غير متصل"}
@@ -511,7 +523,10 @@ function AgentCard({
             gap: "0.25rem",
           }}
         >
-          <Clock size={12} style={{ color: isOnline ? C.success : C.textMuted }} />
+          <Clock
+            size={12}
+            style={{ color: isOnline ? C.success : C.textMuted }}
+          />
           الوقت التراكمي
         </p>
         <p
@@ -549,7 +564,14 @@ function AgentCard({
           }}
         >
           <LogIn size={12} style={{ color: C.success }} />
-          <p style={{ fontSize: "0.55rem", color: C.textMuted, margin: "0.15rem 0 0.1rem 0", fontWeight: "700" }}>
+          <p
+            style={{
+              fontSize: "0.55rem",
+              color: C.textMuted,
+              margin: "0.15rem 0 0.1rem 0",
+              fontWeight: "700",
+            }}
+          >
             دخول
           </p>
           <p
@@ -560,7 +582,11 @@ function AgentCard({
               fontWeight: "800",
             }}
           >
-            {lastLogin ? (isActiveSession ? "نشط" : getShortTime(lastLogin)) : "—"}
+            {lastLogin
+              ? isActiveSession
+                ? "نشط"
+                : getShortTime(lastLogin)
+              : "—"}
           </p>
         </div>
 
@@ -574,10 +600,24 @@ function AgentCard({
           }}
         >
           <LogOut size={12} style={{ color: C.danger }} />
-          <p style={{ fontSize: "0.55rem", color: C.textMuted, margin: "0.15rem 0 0.1rem 0", fontWeight: "700" }}>
+          <p
+            style={{
+              fontSize: "0.55rem",
+              color: C.textMuted,
+              margin: "0.15rem 0 0.1rem 0",
+              fontWeight: "700",
+            }}
+          >
             خروج
           </p>
-          <p style={{ fontSize: "0.65rem", color: C.textPrimary, margin: 0, fontWeight: "800" }}>
+          <p
+            style={{
+              fontSize: "0.65rem",
+              color: C.textPrimary,
+              margin: 0,
+              fontWeight: "800",
+            }}
+          >
             {lastLogout ? getShortTime(lastLogout) : isActiveSession ? "—" : "—"}
           </p>
         </div>
@@ -592,19 +632,55 @@ function AgentCard({
           }}
         >
           <History size={12} style={{ color: C.gold }} />
-          <p style={{ fontSize: "0.55rem", color: C.textMuted, margin: "0.15rem 0 0.1rem 0", fontWeight: "700" }}>
+          <p
+            style={{
+              fontSize: "0.55rem",
+              color: C.textMuted,
+              margin: "0.15rem 0 0.1rem 0",
+              fontWeight: "700",
+            }}
+          >
             جلسات
           </p>
-          <p style={{ fontSize: "0.85rem", color: C.gold, margin: 0, fontWeight: "800" }} dir="ltr">
+          <p
+            style={{
+              fontSize: "0.85rem",
+              color: C.gold,
+              margin: 0,
+              fontWeight: "800",
+            }}
+            dir="ltr"
+          >
             {sessions.length}
           </p>
         </div>
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem", fontSize: "0.75rem" }}>
-        <InfoRow icon={<Hash size={14} />} label="رمز الدخول" value={user.code} mono />
-        <InfoRow icon={<Phone size={14} />} label="الهاتف" value={user.phone} mono />
-        <InfoRow icon={<Activity size={14} />} label="آخر ظهور" value={getTimeAgo(user.lastSeenAt)} />
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: "0.4rem",
+          fontSize: "0.75rem",
+        }}
+      >
+        <InfoRow
+          icon={<Hash size={14} />}
+          label="رمز الدخول"
+          value={user.code}
+          mono
+        />
+        <InfoRow
+          icon={<Phone size={14} />}
+          label="الهاتف"
+          value={user.phone}
+          mono
+        />
+        <InfoRow
+          icon={<Activity size={14} />}
+          label="آخر ظهور"
+          value={getTimeAgo(user.lastSeenAt)}
+        />
       </div>
     </button>
   );
@@ -630,11 +706,28 @@ function InfoRow({
         gap: "0.5rem",
       }}
     >
-      <span style={{ display: "flex", alignItems: "center", gap: "0.4rem", color: C.textMuted, fontWeight: "700", fontSize: "0.7rem" }}>
+      <span
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "0.4rem",
+          color: C.textMuted,
+          fontWeight: "700",
+          fontSize: "0.7rem",
+        }}
+      >
         <span style={{ color: C.gold }}>{icon}</span>
         {label}
       </span>
-      <span style={{ color: C.textPrimary, fontWeight: "700", fontSize: "0.75rem", fontFamily: mono ? "monospace" : "inherit" }} dir={mono ? "ltr" : "rtl"}>
+      <span
+        style={{
+          color: C.textPrimary,
+          fontWeight: "700",
+          fontSize: "0.75rem",
+          fontFamily: mono ? "monospace" : "inherit",
+        }}
+        dir={mono ? "ltr" : "rtl"}
+      >
         {value}
       </span>
     </div>
@@ -661,10 +754,6 @@ function EmptyState({ text }: { text: string }) {
   );
 }
 
-// ═══════════════════════════════════════════
-// نافذة إضافة عنصر
-// ═══════════════════════════════════════════
-
 function AddAgentModal({
   onClose,
   existingCodes,
@@ -674,7 +763,12 @@ function AddAgentModal({
   existingCodes: string[];
   existingEmployeeIds: string[];
 }) {
-  const [form, setForm] = useState({ code: "", employeeId: "", name: "", phone: "" });
+  const [form, setForm] = useState({
+    code: "",
+    employeeId: "",
+    name: "",
+    phone: "",
+  });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
 
@@ -683,9 +777,11 @@ function AddAgentModal({
     if (!/^\d{4}$/.test(form.code)) e.code = "الرمز يجب أن يكون 4 أرقام";
     if (existingCodes.includes(form.code)) e.code = "هذا الرمز مستخدم مسبقاً";
     if (!form.employeeId.trim()) e.employeeId = "رمز العنصر مطلوب";
-    if (existingEmployeeIds.includes(form.employeeId.trim())) e.employeeId = "رمز العنصر مستخدم مسبقاً";
+    if (existingEmployeeIds.includes(form.employeeId.trim()))
+      e.employeeId = "رمز العنصر مستخدم مسبقاً";
     if (!form.name.trim()) e.name = "الاسم مطلوب";
-    if (!/^\d{11}$/.test(form.phone)) e.phone = "رقم الموبايل يجب أن يكون 11 رقماً";
+    if (!/^\d{11}$/.test(form.phone))
+      e.phone = "رقم الموبايل يجب أن يكون 11 رقماً";
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -714,7 +810,9 @@ function AddAgentModal({
       const ok = await createUser(newUser);
 
       if (ok) {
-        toast.success(`تم إضافة العنصر: ${newUser.name} (${newUser.employeeId})`);
+        toast.success(
+          `تم إضافة العنصر: ${newUser.name} (${newUser.employeeId})`
+        );
         onClose();
       } else {
         toast.error("فشل إضافة العنصر");
@@ -756,8 +854,26 @@ function AddAgentModal({
           margin: "auto",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "1.25rem" }}>
-          <h2 style={{ fontSize: "1.15rem", fontWeight: "800", color: C.textPrimary, margin: 0, display: "flex", alignItems: "center", gap: "0.5rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            marginBottom: "1.25rem",
+          }}
+        >
+          <h2
+            style={{
+              fontSize: "1.15rem",
+              fontWeight: "800",
+              color: C.textPrimary,
+              margin: 0,
+              display: "flex",
+              alignItems: "center",
+              gap: "0.5rem",
+              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+            }}
+          >
             <Plus size={22} style={{ color: C.gold }} />
             إضافة عنصر جديد
           </h2>
@@ -781,36 +897,151 @@ function AddAgentModal({
           </button>
         </div>
 
-        <div style={{ backgroundColor: "rgba(201, 162, 39, 0.08)", border: `1px solid ${C.border}`, borderRadius: "10px", padding: "0.7rem", marginBottom: "1rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+        <div
+          style={{
+            backgroundColor: "rgba(201, 162, 39, 0.08)",
+            border: `1px solid ${C.border}`,
+            borderRadius: "10px",
+            padding: "0.7rem",
+            marginBottom: "1rem",
+            display: "flex",
+            alignItems: "center",
+            gap: "0.5rem",
+          }}
+        >
           <BadgeCheck size={16} style={{ color: C.gold }} />
-          <p style={{ fontSize: "0.7rem", color: C.textSecondary, margin: 0, fontWeight: "600", lineHeight: "1.5" }}>
+          <p
+            style={{
+              fontSize: "0.7rem",
+              color: C.textSecondary,
+              margin: 0,
+              fontWeight: "600",
+              lineHeight: "1.5",
+            }}
+          >
             رمز العنصر ثابت لا يتغير، ويُثبّت في كل حالة يسجّلها
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-          <ModalField label="رمز العنصر (EMP-XXX)" error={errors.employeeId} required>
-            <input type="text" value={form.employeeId} onChange={(e) => setForm({ ...form, employeeId: e.target.value })} placeholder="مثال: EMP-001" dir="ltr" style={modalInputStyle} />
+        <form
+          onSubmit={handleSubmit}
+          style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
+        >
+          <ModalField
+            label="رمز العنصر (EMP-XXX)"
+            error={errors.employeeId}
+            required
+          >
+            <input
+              type="text"
+              value={form.employeeId}
+              onChange={(e) =>
+                setForm({ ...form, employeeId: e.target.value })
+              }
+              placeholder="مثال: EMP-001"
+              dir="ltr"
+              style={modalInputStyle}
+            />
           </ModalField>
 
-          <ModalField label="رمز الدخول (4 أرقام)" error={errors.code} required>
-            <input type="text" inputMode="numeric" maxLength={4} value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.replace(/\D/g, "") })} placeholder="0000" dir="ltr" style={modalInputStyle} />
+          <ModalField
+            label="رمز الدخول (4 أرقام)"
+            error={errors.code}
+            required
+          >
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={4}
+              value={form.code}
+              onChange={(e) =>
+                setForm({ ...form, code: e.target.value.replace(/\D/g, "") })
+              }
+              placeholder="0000"
+              dir="ltr"
+              style={modalInputStyle}
+            />
           </ModalField>
 
           <ModalField label="الاسم الكامل" error={errors.name} required>
-            <input type="text" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="مثال: علي حسين محمد" style={modalInputStyle} />
+            <input
+              type="text"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="مثال: علي حسين محمد"
+              style={modalInputStyle}
+            />
           </ModalField>
 
-          <ModalField label="رقم الموبايل (11 رقم)" error={errors.phone} required>
-            <input type="tel" inputMode="numeric" maxLength={11} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/\D/g, "") })} placeholder="07XXXXXXXXX" dir="ltr" style={modalInputStyle} />
+          <ModalField
+            label="رقم الموبايل (11 رقم)"
+            error={errors.phone}
+            required
+          >
+            <input
+              type="tel"
+              inputMode="numeric"
+              maxLength={11}
+              value={form.phone}
+              onChange={(e) =>
+                setForm({ ...form, phone: e.target.value.replace(/\D/g, "") })
+              }
+              placeholder="07XXXXXXXXX"
+              dir="ltr"
+              style={modalInputStyle}
+            />
           </ModalField>
 
-          <div style={{ display: "flex", gap: "0.65rem", marginTop: "0.5rem" }}>
-            <button type="button" onClick={onClose} style={{ flex: 1, padding: "0.85rem", borderRadius: "10px", fontWeight: "800", fontSize: "0.9rem", border: `2px solid ${C.border}`, backgroundColor: C.bgSecondary, color: C.textSecondary, cursor: "pointer", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
+          <div
+            style={{ display: "flex", gap: "0.65rem", marginTop: "0.5rem" }}
+          >
+            <button
+              type="button"
+              onClick={onClose}
+              style={{
+                flex: 1,
+                padding: "0.85rem",
+                borderRadius: "10px",
+                fontWeight: "800",
+                fontSize: "0.9rem",
+                border: `2px solid ${C.border}`,
+                backgroundColor: C.bgSecondary,
+                color: C.textSecondary,
+                cursor: "pointer",
+                fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+              }}
+            >
               إلغاء
             </button>
-            <button type="submit" disabled={submitting} style={{ flex: 2, padding: "0.85rem", borderRadius: "10px", fontWeight: "800", fontSize: "0.95rem", border: "none", background: `linear-gradient(135deg, ${C.goldLight} 0%, ${C.gold} 100%)`, color: "#0A1420", cursor: submitting ? "not-allowed" : "pointer", opacity: submitting ? 0.6 : 1, display: "flex", alignItems: "center", justifyContent: "center", gap: "0.5rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
-              {submitting ? <span>جارٍ الحفظ...</span> : (<><Save size={18} /><span>حفظ العنصر</span></>)}
+            <button
+              type="submit"
+              disabled={submitting}
+              style={{
+                flex: 2,
+                padding: "0.85rem",
+                borderRadius: "10px",
+                fontWeight: "800",
+                fontSize: "0.95rem",
+                border: "none",
+                background: `linear-gradient(135deg, ${C.goldLight} 0%, ${C.gold} 100%)`,
+                color: "#0A1420",
+                cursor: submitting ? "not-allowed" : "pointer",
+                opacity: submitting ? 0.6 : 1,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "0.5rem",
+                fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+              }}
+            >
+              {submitting ? (
+                <span>جارٍ الحفظ...</span>
+              ) : (
+                <>
+                  <Save size={18} />
+                  <span>حفظ العنصر</span>
+                </>
+              )}
             </button>
           </div>
         </form>
@@ -819,16 +1050,43 @@ function AddAgentModal({
   );
 }
 
-function ModalField({ label, error, required, children }: { label: string; error?: string; required?: boolean; children: React.ReactNode; }) {
+function ModalField({
+  label,
+  error,
+  required,
+  children,
+}: {
+  label: string;
+  error?: string;
+  required?: boolean;
+  children: React.ReactNode;
+}) {
   return (
     <div>
-      <label style={{ display: "block", fontSize: "0.8rem", fontWeight: "700", color: C.textSecondary, marginBottom: "0.4rem", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
+      <label
+        style={{
+          display: "block",
+          fontSize: "0.8rem",
+          fontWeight: "700",
+          color: C.textSecondary,
+          marginBottom: "0.4rem",
+          fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+        }}
+      >
         {label}
         {required && <span style={{ color: C.danger }}> *</span>}
       </label>
       {children}
       {error && (
-        <p style={{ fontSize: "0.72rem", color: C.danger, margin: "0.25rem 0 0 0", fontWeight: "700", fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
+        <p
+          style={{
+            fontSize: "0.72rem",
+            color: C.danger,
+            margin: "0.25rem 0 0 0",
+            fontWeight: "700",
+            fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+          }}
+        >
           {error}
         </p>
       )}
@@ -864,7 +1122,11 @@ function getSessionSeconds(user: User): number {
   return accumulated + current;
 }
 
-function secondsToHMS(totalSeconds: number): { hours: number; minutes: number; seconds: number } {
+function secondsToHMS(totalSeconds: number): {
+  hours: number;
+  minutes: number;
+  seconds: number;
+} {
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;

@@ -18,6 +18,7 @@ import {
   where,
   getDocs,
   writeBatch,
+  deleteDoc,
 } from "firebase/firestore";
 import toast from "react-hot-toast";
 import {
@@ -42,6 +43,7 @@ import {
   Timer,
   CheckCircle2,
   RefreshCw,
+  Trash2,
 } from "lucide-react";
 
 const C = {
@@ -208,6 +210,56 @@ export default function AgentDetail() {
     } catch (err) {
       console.error(err);
       toast.error("فشل التحديث");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ⚡ حذف العنصر نهائياً
+  const handleDeleteAgent = async (): Promise<void> => {
+    if (!user) return;
+    if (
+      !confirm(
+        `هل أنت متأكد من حذف حساب العنصر "${user.name}" نهائياً؟ هذا الإجراء لا يمكن التراجع عنه.`
+      )
+    )
+      return;
+
+    setSaving(true);
+    try {
+      await deleteDoc(doc(db, "users", user.code));
+
+      // حذف جلساته من Firebase
+      try {
+        const q = query(
+          collection(db, "sessions"),
+          where("agentCode", "==", user.code)
+        );
+        const snap = await getDocs(q);
+        if (snap.size > 0) {
+          const batch = writeBatch(db);
+          snap.docs.forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+        }
+      } catch (err) {
+        console.warn("Sessions delete failed:", err);
+      }
+
+      await addAuditLog({
+        id: generateId("log"),
+        action: "delete_user",
+        by: "admin",
+        byName: "مدير العمليات",
+        at: Date.now(),
+        target: user.code,
+        details: { name: user.name, employeeId: user.employeeId },
+      });
+
+      toast.success("تم حذف العنصر نهائياً");
+      navigate("/admin/agents");
+    } catch (err) {
+      console.error("Delete error:", err);
+      toast.error("فشل الحذف");
     } finally {
       setSaving(false);
     }
@@ -601,6 +653,33 @@ export default function AgentDetail() {
           >
             {user.active ? <PowerOff size={16} /> : <Power size={16} />}
             {user.active ? "تعطيل" : "تفعيل"}
+          </button>
+
+          {/* ⚡ زر الحذف النهائي */}
+          <button
+            onClick={handleDeleteAgent}
+            disabled={saving}
+            style={{
+              flex: 1,
+              minWidth: "120px",
+              padding: "0.65rem 1rem",
+              borderRadius: "10px",
+              fontWeight: "800",
+              fontSize: "0.8rem",
+              border: `2px solid ${C.danger}`,
+              backgroundColor: "rgba(220, 38, 38, 0.1)",
+              color: C.danger,
+              cursor: saving ? "not-allowed" : "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "0.4rem",
+              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+              opacity: saving ? 0.6 : 1,
+            }}
+          >
+            <Trash2 size={16} />
+            حذف نهائي
           </button>
         </div>
 

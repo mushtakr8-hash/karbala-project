@@ -100,6 +100,7 @@ export async function createUser(user: User): Promise<boolean> {
   }
 }
 
+// ⚡ التعديل المهم هنا: لا نغير currentSessionStart لما online
 export async function updateUserStatus(
   code: string,
   status: "online" | "offline",
@@ -114,9 +115,9 @@ export async function updateUserStatus(
     if (location) {
       rawData.lastLocation = location;
     }
-    if (status === "online") {
-      rawData.currentSessionStart = Date.now();
-    } else {
+    // ⚡ لا نغير currentSessionStart لما online (نحافظ عليه من loginAgent)
+    // نخليه null فقط لما offline
+    if (status === "offline") {
       rawData.currentSessionStart = null;
     }
     const data = cleanUndefined(rawData);
@@ -370,4 +371,13 @@ export function generateId(prefix = ""): string {
   const timestamp = Date.now().toString(36);
   const random = Math.random().toString(36).substring(2, 8);
   return prefix ? `${prefix}_${timestamp}${random}` : `${timestamp}${random}`;
+}export async function deleteUser(code: string): Promise<boolean> {
+  try {
+    const ref = doc(db, COLLECTIONS.USERS, code);
+    await deleteDoc(ref);
+    return true;
+  } catch (err) {
+    console.error("deleteUser error:", err);
+    return false;
+  }
 }

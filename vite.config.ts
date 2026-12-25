@@ -9,7 +9,7 @@ export default defineConfig({
       registerType: "autoUpdate",
       includeAssets: ["favicon.png", "icons.svg"],
       workbox: {
-        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024, // 5 ميجا
+      maximumFileSizeToCacheInBytes: 1 * 1024 * 1024,  // 1 ميجا
       },
       manifest: {
         name: "مركز المفقودين - الإسكندرية",

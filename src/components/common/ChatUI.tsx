@@ -229,7 +229,7 @@ export default function ChatUI() {
                 <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                   <UserIcon size={18} color={unread > 0 ? C.danger : C.gold} />
                   <span style={{ fontWeight: unread > 0 ? "800" : "400" }}>
-                    {u.name} {u.role === 'admin' ? '🏛️' : `(${u.code})`}
+                    {u.name} {u.role === 'admin' ? '🏛️' : ''}
                   </span>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
