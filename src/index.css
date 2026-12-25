@@ -98,4 +98,8 @@ body {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--gold-light);
+/* ⚡ منع Pull to Refresh على الموبايل */
+html, body {
+  overscroll-behavior-y: contain;
+}
 }
