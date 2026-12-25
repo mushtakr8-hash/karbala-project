@@ -9,7 +9,7 @@ export default defineConfig({
       registerType: "autoUpdate",
       includeAssets: ["favicon.png", "icons.svg"],
      workbox: {
-  maximumFileSizeToCacheInBytes: 1 * 1024 * 1024,
+  maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
   skipWaiting: true,
   clientsClaim: true,
 },
