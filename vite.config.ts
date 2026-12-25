@@ -8,9 +8,11 @@ export default defineConfig({
     VitePWA({
       registerType: "autoUpdate",
       includeAssets: ["favicon.png", "icons.svg"],
-      workbox: {
-      maximumFileSizeToCacheInBytes: 1 * 1024 * 1024,  // 1 ميجا
-      },
+     workbox: {
+  maximumFileSizeToCacheInBytes: 1 * 1024 * 1024,
+  skipWaiting: true,
+  clientsClaim: true,
+},
       manifest: {
         name: "مركز المفقودين - الإسكندرية",
         short_name: "المفقودين",
