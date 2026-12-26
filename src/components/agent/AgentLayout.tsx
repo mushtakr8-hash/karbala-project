@@ -1,8 +1,8 @@
-import { type ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import { useTheme } from "../../hooks/useTheme";
-import { useUnreadChatCount } from "../../hooks/useUnreadChatCount"; // ⚡ استيراد الـ Hook
+import { useUnreadChatCount } from "../../hooks/useUnreadChatCount";
 import NotificationBell from "../common/NotificationBell";
 import toast from "react-hot-toast";
 import {
@@ -97,8 +97,40 @@ export default function AgentLayout({
   const navigate = useNavigate();
   const location = useLocation();
 
-  // ⚡ عدد الرسائل غير المقروءة
   const unreadChat = useUnreadChatCount();
+
+  // ⚡ حالة صلاحية الموقع
+  const [locationStatus, setLocationStatus] = useState<
+    "granted" | "denied" | "loading"
+  >("loading");
+
+  useEffect(() => {
+    if (!navigator.geolocation) {
+      setLocationStatus("denied");
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      () => setLocationStatus("granted"),
+      () => setLocationStatus("denied"),
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+
+    // ⚡ مراقبة تغيير الصلاحية
+    if (navigator.permissions) {
+      navigator.permissions.query({ name: "geolocation" }).then((result) => {
+        result.onchange = () => {
+          if (result.state === "granted") {
+            navigator.geolocation.getCurrentPosition(
+              () => setLocationStatus("granted"),
+              () => {},
+              { enableHighAccuracy: true }
+            );
+          }
+        };
+      });
+    }
+  }, []);
 
   const handleLogout = async () => {
     if (!confirm("هل أنت متأكد من تسجيل الخروج؟")) return;
@@ -114,6 +146,75 @@ export default function AgentLayout({
     { path: "/agent/chat", icon: MessageCircle, label: "الدردشة", isChat: true },
     { path: "/agent/location", icon: MapPin, label: "موقعي" },
   ];
+
+  // ⚡ إذا ما عنده صلاحية موقع، نعرض شاشة المنع (بدون أي محتوى)
+  const renderContent = () => {
+    if (locationStatus === "loading") {
+      return (
+        <div style={{ textAlign: "center", padding: "3rem 1rem", color: C.textMuted }}>
+          <p style={{ fontSize: "1.1rem", fontWeight: "700" }}>
+            جارٍ التحقق من صلاحية الموقع...
+          </p>
+        </div>
+      );
+    }
+
+    if (locationStatus === "denied") {
+      return (
+        <div
+          style={{
+            backgroundColor: C.bgCard,
+            border: `2px solid ${C.danger}`,
+            borderRadius: "12px",
+            padding: "2rem 1.5rem",
+            textAlign: "center",
+            marginTop: "2rem",
+          }}
+        >
+          <div style={{ fontSize: "3rem", marginBottom: "1rem" }}>📍</div>
+          <h2 style={{ color: C.danger, fontWeight: "800", marginBottom: "0.75rem" }}>
+            صلاحية الموقع مطلوبة
+          </h2>
+          <p
+            style={{
+              color: C.textSecondary,
+              lineHeight: "1.7",
+              marginBottom: "1.5rem",
+              fontSize: "0.9rem",
+            }}
+          >
+            هذا التطبيق يحتاج صلاحية الموقع (GPS) عشان يعرف غرفة السيطرة موقعك في الميدان.
+            <br />
+            <strong>يرجى السماح بالوصول للموقع من إعدادات المتصفح، وبعدها أعد فتح التطبيق.</strong>
+          </p>
+          <button
+            onClick={() => {
+              navigator.geolocation.getCurrentPosition(
+                () => setLocationStatus("granted"),
+                () => setLocationStatus("denied"),
+                { enableHighAccuracy: true, timeout: 10000 }
+              );
+            }}
+            style={{
+              padding: "0.85rem 2rem",
+              borderRadius: "10px",
+              border: "none",
+              background: `linear-gradient(135deg, ${C.gold} 0%, #8B6914 100%)`,
+              color: "#0A1420",
+              fontWeight: "800",
+              fontSize: "0.95rem",
+              cursor: "pointer",
+              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+            }}
+          >
+            🔄 المحاولة مرة أخرى
+          </button>
+        </div>
+      );
+    }
+
+    return children;
+  };
 
   return (
     <div
@@ -309,7 +410,7 @@ export default function AgentLayout({
           margin: "0 auto",
         }}
       >
-        {children}
+        {renderContent()}
       </main>
 
       {!hideBottomNav && (
@@ -340,7 +441,7 @@ export default function AgentLayout({
                 key={item.path}
                 onClick={() => navigate(item.path)}
                 style={{
-                  position: "relative", // ⚡ عشان الشعار
+                  position: "relative",
                   display: "flex",
                   flexDirection: "column",
                   alignItems: "center",
