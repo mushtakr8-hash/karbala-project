@@ -39,6 +39,7 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
   const [isModelLoading, setIsModelLoading] = useState(true);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isCameraOn, setIsCameraOn] = useState(false);
 
@@ -244,7 +245,7 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
           {!isModelLoading && (
             <>
               {!image && !isCameraOn && (
-                <div style={{ display: "flex", gap: "1rem", justifyContent: "center", padding: "2rem 0" }}>
+                <button onClick={startCamera} style={{ flex: 1, padding: "1rem", borderRadius: "12px", border: "2px dashed var(--border)", background: "var(--bg-input)", color: "var(--text-primary)", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}>
                   <button onClick={startCamera} style={{ flex: 1, padding: "1rem", borderRadius: "12px", border: "2px dashed var(--border)", background: "var(--bg-input)", color: "var(--text-primary)", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}>
                     <Camera size={32} color="var(--gold)" />
                     التقاط صورة
@@ -254,6 +255,14 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
                     رفع من الاستديو
                   </button>
                   <input type="file" accept="image/*" ref={fileInputRef} onChange={handleFileUpload} style={{ display: "none" }} />
+                  <input
+  type="file"
+  accept="image/*"
+  capture="environment"
+  ref={cameraInputRef}
+  onChange={handleFileUpload}
+  style={{ display: "none" }}
+/>
                 </div>
               )}
 
