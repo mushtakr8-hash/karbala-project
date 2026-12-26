@@ -485,7 +485,7 @@ async function sendHeartbeat(code: string): Promise<void> {
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => {
     localStorage.removeItem("karbala_current_user");
-    const state = useAuth.getState();
+    
     if (state.user && state.user.role === "agent") {
       const now = Date.now();
       const code = state.user.code;
@@ -526,7 +526,7 @@ if (typeof window !== "undefined") {
   });
 
   window.addEventListener("beforeunload", () => {
-    localStorage.removeItem("karbala_current_user");
+   
     const state = useAuth.getState();
     if (state.user && state.user.role === "agent") {
       const now = Date.now();

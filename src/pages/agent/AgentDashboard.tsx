@@ -41,26 +41,45 @@ function secondsToHMS(totalSeconds: number) {
 }
 
 export default function AgentDashboard() {
-    // ⚡ طلب صلاحية الموقع فوراً عند فتح التطبيق
-  useEffect(() => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          console.log("✅ تم منح صلاحية الموقع:", pos.coords.latitude, pos.coords.longitude);
-        },
-        (err) => {
-          console.warn("⚠️ صلاحية الموقع:", err.message);
-        },
-        { enableHighAccuracy: true, timeout: 10000 }
-      );
-    }
-  }, []);
   const { user } = useAuth();
   const navigate = useNavigate();
   const [, setTick] = useState(0);
 
   const [isFaceMatchOpen, setIsFaceMatchOpen] = useState(false);
   const [allCases, setAllCases] = useState<Case[]>([]);
+
+  // ⚡ حالة صلاحية الموقع
+  const [locationPermission, setLocationPermission] = useState<"granted" | "denied" | "prompt" | "loading">("loading");
+
+  // ⚡ طلب صلاحية الموقع فوراً + مراقبة التغيير
+  useEffect(() => {
+    if (!navigator.geolocation) {
+      setLocationPermission("denied");
+      return;
+    }
+
+    // نطلب الصلاحية أول مرة
+    navigator.geolocation.getCurrentPosition(
+      () => setLocationPermission("granted"),
+      () => setLocationPermission("denied"),
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+
+    // ⚡ نراقب تغيير الصلاحية (إذا رجع فعّلها من الإعدادات)
+    if (navigator.permissions) {
+      navigator.permissions.query({ name: "geolocation" }).then((result) => {
+        result.onchange = () => {
+          if (result.state === "granted") {
+            navigator.geolocation.getCurrentPosition(
+              () => setLocationPermission("granted"),
+              () => {},
+              { enableHighAccuracy: true }
+            );
+          }
+        };
+      });
+    }
+  }, []);
 
   useEffect(() => {
     const interval = window.setInterval(() => setTick((t) => t + 1), 1000);
@@ -73,6 +92,68 @@ export default function AgentDashboard() {
     });
     return () => unsubscribe();
   }, []);
+
+  // ⚡ إذا ما عنده صلاحية موقع، نعرض شاشة منع
+  if (locationPermission === "denied") {
+    return (
+      <AgentLayout>
+        <div
+          style={{
+            backgroundColor: C.bgCard,
+            border: `2px solid ${C.danger}`,
+            borderRadius: "12px",
+            padding: "2rem 1.5rem",
+            textAlign: "center",
+            marginTop: "2rem",
+          }}
+        >
+          <div style={{ fontSize: "3rem", marginBottom: "1rem" }}>📍</div>
+          <h2 style={{ color: C.danger, fontWeight: "800", marginBottom: "0.75rem" }}>
+            صلاحية الموقع مطلوبة
+          </h2>
+          <p style={{ color: C.textSecondary, lineHeight: "1.7", marginBottom: "1.5rem", fontSize: "0.9rem" }}>
+            هذا التطبيق يحتاج صلاحية الموقع (GPS) عشان يعرف غرفة السيطرة موقعك في الميدان.
+            <br />
+            <strong>يرجى السماح بالوصول للموقع من إعدادات المتصفح، وبعدها أعد فتح التطبيق.</strong>
+          </p>
+          <button
+            onClick={() => {
+              // ⚡ نحاول نطلب الصلاحية مرة ثانية
+              navigator.geolocation.getCurrentPosition(
+                () => setLocationPermission("granted"),
+                () => setLocationPermission("denied"),
+                { enableHighAccuracy: true, timeout: 10000 }
+              );
+            }}
+            style={{
+              padding: "0.85rem 2rem",
+              borderRadius: "10px",
+              border: "none",
+              background: `linear-gradient(135deg, ${C.gold} 0%, #8B6914 100%)`,
+              color: "#0A1420",
+              fontWeight: "800",
+              fontSize: "0.95rem",
+              cursor: "pointer",
+              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+            }}
+          >
+            🔄 المحاولة مرة أخرى
+          </button>
+        </div>
+      </AgentLayout>
+    );
+  }
+
+  // ⚡ أثناء التحقق من الصلاحية
+  if (locationPermission === "loading") {
+    return (
+      <AgentLayout>
+        <div style={{ textAlign: "center", padding: "3rem 1rem", color: C.textMuted }}>
+          <p style={{ fontSize: "1.1rem", fontWeight: "700" }}>جارٍ التحقق من صلاحية الموقع...</p>
+        </div>
+      </AgentLayout>
+    );
+  }
 
   const menuItems = [
     {
@@ -124,7 +205,6 @@ export default function AgentDashboard() {
     user?.lastSeenAt &&
     Date.now() - user.lastSeenAt < ONLINE_TIMEOUT_MS;
 
-  // ⚡ حساب الوقت التراكمي (من أول دخول) + وقت الجلسة الحالية
   const liveAccumulatedSeconds = (() => {
     const accumulated = user?.accumulatedSeconds || 0;
     if (!isOnline || !user?.currentSessionStart) {
@@ -134,7 +214,6 @@ export default function AgentDashboard() {
     return accumulated + current;
   })();
 
-  // ⚡ حساب وقت الجلسة الواحدة (يعد من الصفر كل دخول)
   const liveSessionSeconds = (() => {
     if (!isOnline || !user?.currentSessionStart) {
       return 0;
@@ -215,7 +294,6 @@ export default function AgentDashboard() {
           }}
         />
 
-        {/* ⚡ الوقت التراكمي (لا يصفر) */}
         <div
           style={{
             backgroundColor: isOnline
@@ -267,7 +345,6 @@ export default function AgentDashboard() {
           </p>
         </div>
 
-        {/* ⚡ وقت الجلسة الحالية (يصفر عند الخروج) */}
         <div
           style={{
             backgroundColor: isOnline
@@ -376,9 +453,7 @@ export default function AgentDashboard() {
         </div>
       </div>
 
-      <div
-        style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}
-      >
+      <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
         {menuItems.map((item) => {
           const Icon = item.icon;
           return (
@@ -487,7 +562,7 @@ export default function AgentDashboard() {
           }}
         >
           تأكد من إبقاء التطبيق مفتوحاً ليتم تتبع موقعك تلقائياً. سيتم إرسال
-          إشارة الموقع كل 5 دقائق إلى غرفة السيطرة.
+          إشارة الموقع كل دقيقة إلى غرفة السيطرة.
         </p>
       </div>
 
