@@ -2,9 +2,15 @@ import { useState, useEffect, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
 import { subscribeToUsers, createUser } from "../../services/firestore";
-import { saveUserLocal, getSessionsByAgent } from "../../offline/db";
+import { saveUserLocal } from "../../offline/db";
 import { db } from "../../firebase/config";
-import { collection, query, where, getDocs } from "firebase/firestore";
+import {
+  collection,
+  query,
+  where,
+  getDocs,
+  onSnapshot, // ⚡ جديد
+} from "firebase/firestore";
 import type { User, Session } from "../../types";
 import toast from "react-hot-toast";
 import {
@@ -87,46 +93,31 @@ export default function AgentsManagement() {
     return unsubscribe;
   }, []);
 
+  // ⚡ الاستماع لكل الجلسات (onSnapshot)
   useEffect(() => {
-    const loadSessions = async () => {
-      const agents = users.filter((u) => u.role === "agent");
+    const q = query(collection(db, "sessions"));
+
+    const unsub = onSnapshot(q, (snap) => {
       const map: Record<string, Session[]> = {};
+      snap.docs.forEach((d) => {
+        const s = d.data() as Session;
+        const code = s.agentCode;
+        if (!map[code]) map[code] = [];
+        map[code].push(s);
+      });
 
-      for (const agent of agents) {
-        try {
-          const q = query(
-            collection(db, "sessions"),
-            where("agentCode", "==", agent.code)
-          );
-          const snap = await getDocs(q);
-          const firebaseSessions = snap.docs.map((d) => d.data() as Session);
-
-          if (firebaseSessions.length > 0) {
-            map[agent.code] = firebaseSessions.sort(
-              (a, b) => b.loginAt - a.loginAt
-            );
-          } else {
-            const localSessions = await getSessionsByAgent(agent.code);
-            map[agent.code] = localSessions;
-          }
-        } catch (err) {
-          console.warn(`Sessions load failed for ${agent.code}:`, err);
-          try {
-            const localSessions = await getSessionsByAgent(agent.code);
-            map[agent.code] = localSessions;
-          } catch {
-            map[agent.code] = [];
-          }
-        }
-      }
+      // ترتيب كل مجموعة (الأحدث أولاً)
+      Object.keys(map).forEach((code) => {
+        map[code].sort((a, b) => b.loginAt - a.loginAt);
+      });
 
       setSessionsMap(map);
-    };
+    }, (err) => {
+      console.warn("Sessions subscription error:", err);
+    });
 
-    if (users.length > 0) {
-      loadSessions();
-    }
-  }, [users]);
+    return () => unsub();
+  }, []);
 
   const filteredUsers = useMemo(() => {
     let result = users.filter((u) => u.role === "agent");
@@ -148,7 +139,6 @@ export default function AgentsManagement() {
       );
     }
 
-    // ⚡ ترتيب ثابت حسب رمز العنصر (code) بدل lastSeenAt
     return result.sort((a, b) => String(a.code).localeCompare(String(b.code)));
   }, [users, query, filter]);
 
