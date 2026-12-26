@@ -162,7 +162,7 @@ export default function AllCasesLog() {
           (c.ownerName || "").toLowerCase().includes(q) ||
           c.caseNumber.toLowerCase().includes(q) ||
           (c.province || "").toLowerCase().includes(q) ||
-          (c.currentPillar || "").toLowerCase().includes(q)
+          String(c.currentPillar || "").toLowerCase().includes(q)
       );
     }
 
