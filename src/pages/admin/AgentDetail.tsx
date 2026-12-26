@@ -72,7 +72,7 @@ export default function AgentDetail() {
   const [user, setUser] = useState<User | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadingSessions, setLoadingSessions] = useState(true);
+  const [loadingSessions, setLoadingSessions] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
@@ -83,10 +83,32 @@ export default function AgentDetail() {
     return () => clearInterval(interval);
   }, []);
 
-  // ⚡ تحميل المستخدم
+  // ⚡ الاشتراك في الجلسات (onSnapshot)
+  const subscribeToSessions = (agentCode: string): (() => void) => {
+    const q = query(
+      collection(db, "sessions"),
+      where("agentCode", "==", agentCode)
+    );
+
+    return onSnapshot(
+      q,
+      (snap) => {
+        const allSessions: Session[] = snap.docs.map((d) => d.data() as Session);
+        allSessions.sort((a, b) => b.loginAt - a.loginAt);
+        setSessions(allSessions);
+        setLoadingSessions(false);
+      },
+      (err) => {
+        console.warn("Sessions subscription error:", err);
+        setLoadingSessions(false);
+      }
+    );
+  };
+
   useEffect(() => {
     const load = async () => {
       if (!code) return;
+
       try {
         let userData = await getUserLocal(code);
         if (!userData) {
@@ -94,63 +116,32 @@ export default function AgentDetail() {
           if (userData) await saveUserLocal(userData);
         }
         if (userData) setUser(userData);
+
         setLoading(false);
+
+        setLoadingSessions(true);
+        const unsub = subscribeToSessions(code);
+        return () => unsub();
       } catch (err) {
         console.error("Load error:", err);
         setLoading(false);
-      }
-    };
-    load();
-  }, [code]);
-
-  // ⚡ الاستماع للجلسات مباشرة من Firebase (onSnapshot)
-  useEffect(() => {
-    if (!code) return;
-
-    setLoadingSessions(true);
-
-    const q = query(
-      collection(db, "sessions"),
-      where("agentCode", "==", code)
-    );
-
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const firebaseSessions: Session[] = snap.docs.map(
-          (d) => d.data() as Session
-        );
-
-        // دمج مع IndexedDB (للأوفلاين)
-        getSessionsByAgent(code)
-          .then((localSessions) => {
-            const seenIds = new Set(firebaseSessions.map((s) => s.id));
-            const merged = [...firebaseSessions];
-
-            localSessions.forEach((ls) => {
-              if (!seenIds.has(ls.id)) {
-                merged.push(ls);
-              }
-            });
-
-            merged.sort((a, b) => b.loginAt - a.loginAt);
-            setSessions(merged);
-            setLoadingSessions(false);
-          })
-          .catch(() => {
-            firebaseSessions.sort((a, b) => b.loginAt - a.loginAt);
-            setSessions(firebaseSessions);
-            setLoadingSessions(false);
-          });
-      },
-      (err) => {
-        console.warn("Sessions subscription error:", err);
         setLoadingSessions(false);
       }
-    );
+    };
 
-    return () => unsub();
+    const cleanup = load();
+    return () => {
+      cleanup.then((fn) => fn?.());
+    };
   }, [code]);
+
+  const refreshSessions = async () => {
+    if (!code) return;
+    setLoadingSessions(true);
+    // ⚡ onSnapshot يحدث تلقائياً، بس نعطي إحساس بالتحديث
+    setTimeout(() => setLoadingSessions(false), 500);
+    toast.success("تم تحديث السجل");
+  };
 
   const currentPermissions: Permissions =
     user?.permissions || DEFAULT_AGENT_PERMISSIONS;
@@ -231,6 +222,7 @@ export default function AgentDetail() {
         lastSeenAt: now,
       });
 
+      // ⚡ مسح كل الجلسات
       try {
         const q = query(
           collection(db, "sessions"),
@@ -663,7 +655,6 @@ export default function AgentDetail() {
         </div>
       </div>
 
-      {/* ⚡ البطاقات (تظهر دايماً، حتى لو ماكو جلسات) */}
       <div
         style={{
           display: "grid",
@@ -879,6 +870,36 @@ export default function AgentDetail() {
             </span>
             سجل الجلسات ({sessions.length})
           </h3>
+
+          <button
+            onClick={refreshSessions}
+            disabled={loadingSessions}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.35rem",
+              padding: "0.45rem 0.8rem",
+              borderRadius: "8px",
+              fontWeight: "700",
+              fontSize: "0.72rem",
+              border: `1px solid ${C.border}`,
+              backgroundColor: "rgba(201, 162, 39, 0.1)",
+              color: C.gold,
+              cursor: loadingSessions ? "not-allowed" : "pointer",
+              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
+              opacity: loadingSessions ? 0.6 : 1,
+            }}
+          >
+            <RefreshCw
+              size={14}
+              style={{
+                animation: loadingSessions
+                  ? "spin 1s linear infinite"
+                  : "none",
+              }}
+            />
+            تحديث
+          </button>
         </div>
 
         {loadingSessions ? (
@@ -1112,9 +1133,7 @@ function SessionRow({ session }: { session: Session }) {
         </div>
 
         {session.logoutAt ? (
-          <div
-            style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}
-          >
+          <div style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}>
             <LogOut size={12} style={{ color: C.danger }} />
             <span style={{ color: C.textMuted, fontWeight: "700" }}>خروج:</span>
             <span style={{ color: C.textPrimary, fontWeight: "700" }}>
@@ -1122,9 +1141,7 @@ function SessionRow({ session }: { session: Session }) {
             </span>
           </div>
         ) : (
-          <div
-            style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}
-          >
+          <div style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}>
             <Timer size={12} style={{ color: C.success }} />
             <span style={{ color: C.success, fontWeight: "800" }}>
               مستمرة الآن
