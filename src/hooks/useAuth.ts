@@ -21,18 +21,6 @@ const ADMIN_SECRET_CODE = "1129";
 const STORAGE_KEY = "karbala_current_user";
 const HEARTBEAT_INTERVAL = 3000;
 
-// ⚡ معرف الجهاز (فريد لكل جهاز)
-const DEVICE_ID_KEY = "karbala_device_id";
-
-function getOrCreateDeviceId(): string {
-  let deviceId = localStorage.getItem(DEVICE_ID_KEY);
-  if (!deviceId) {
-    deviceId = `dev_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
-    localStorage.setItem(DEVICE_ID_KEY, deviceId);
-  }
-  return deviceId;
-}
-
 interface AuthState {
   user: User | null;
   role: UserRole | null;
@@ -48,6 +36,47 @@ interface AuthState {
 
 let currentUnsubscribe: (() => void) | null = null;
 let heartbeatInterval: number | null = null;
+let locationWatchInterval: number | null = null;
+
+// ⚡ فحص صلاحية الموقع
+function checkLocationPermission(): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      resolve(false);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      () => resolve(true),
+      () => resolve(false),
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  });
+}
+
+// ⚡ بدء مراقبة الموقع (إذا توقف يسجل خروج)
+function startLocationWatch(): void {
+  if (locationWatchInterval !== null) {
+    clearInterval(locationWatchInterval);
+  }
+
+  locationWatchInterval = window.setInterval(async () => {
+    const state = useAuth.getState();
+    if (!state.user || state.user.role !== "agent") return;
+
+    const ok = await checkLocationPermission();
+    if (!ok) {
+      console.warn("⚠️ الموقع توقف — تسجيل خروج تلقائي");
+      await state.logout();
+    }
+  }, 5000);
+}
+
+function stopLocationWatch(): void {
+  if (locationWatchInterval !== null) {
+    clearInterval(locationWatchInterval);
+    locationWatchInterval = null;
+  }
+}
 
 async function closeOldSessions(code: string): Promise<void> {
   try {
@@ -124,6 +153,16 @@ export const useAuth = create<AuthState>((set, get) => ({
         return false;
       }
 
+      // ⚡ فحص صلاحية الموقع قبل الدخول
+      const hasLocation = await checkLocationPermission();
+      if (!hasLocation) {
+        set({
+          loading: false,
+          error: "⚠️ يجب السماح بالوصول للموقع (GPS) للدخول إلى التطبيق",
+        });
+        return false;
+      }
+
       let user: User | undefined = (await getUser(code)) || undefined;
 
       if (!user) {
@@ -148,18 +187,6 @@ export const useAuth = create<AuthState>((set, get) => ({
         return false;
       }
 
-      // ⚡ التحقق من الجهاز النشط
-      const deviceId = getOrCreateDeviceId();
-      const activeDeviceId = (user as any).activeDeviceId;
-
-      if (activeDeviceId && activeDeviceId !== deviceId) {
-        set({
-          loading: false,
-          error: "هذا الحساب مسجل دخول على جهاز آخر. يرجى تسجيل الخروج من الجهاز الآخر أولاً.",
-        });
-        return false;
-      }
-
       await closeOldSessions(code);
 
       const now = Date.now();
@@ -170,8 +197,7 @@ export const useAuth = create<AuthState>((set, get) => ({
         lastSeenAt: now,
         currentSessionStart: now,
         accumulatedSeconds: user.accumulatedSeconds || 0,
-        activeDeviceId: deviceId,
-      } as User;
+      };
 
       await saveUserLocal(updatedUser);
 
@@ -202,7 +228,6 @@ export const useAuth = create<AuthState>((set, get) => ({
           lastSeenAt: now,
           currentSessionStart: now,
           accumulatedSeconds: user.accumulatedSeconds || 0,
-          activeDeviceId: deviceId,
         });
       } catch (err) {
         console.warn("Firebase update failed:", err);
@@ -217,7 +242,7 @@ export const useAuth = create<AuthState>((set, get) => ({
         by: code,
         byName: user.name,
         at: now,
-        details: { role: "agent", sessionId, deviceId },
+        details: { role: "agent", sessionId },
       });
 
       set({
@@ -230,6 +255,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       startAutoLocation(code);
       subscribeToUserChanges(code, set);
       startHeartbeat(code);
+      startLocationWatch(); // ⚡ بدء مراقبة الموقع
 
       return true;
     } catch (err) {
@@ -294,6 +320,7 @@ export const useAuth = create<AuthState>((set, get) => ({
     try {
       stopAutoLocation();
       stopHeartbeat();
+      stopLocationWatch(); // ⚡ إيقاف مراقبة الموقع
 
       if (currentUnsubscribe) {
         currentUnsubscribe();
@@ -320,7 +347,6 @@ export const useAuth = create<AuthState>((set, get) => ({
             accumulatedSeconds: newAccumulated,
             currentSessionStart: null,
             lastSeenAt: now,
-            activeDeviceId: null, // ⚡ مسح الجهاز عند الخروج
           });
         } catch (err) {
           console.warn("logout update:", err);
@@ -366,15 +392,6 @@ export const useAuth = create<AuthState>((set, get) => ({
           if (remote) freshUser = remote;
         } catch (err) {
           console.warn("restoreSession getUser:", err);
-        }
-
-        // ⚡ التحقق من الجهاز
-        const deviceId = getOrCreateDeviceId();
-        const activeDeviceId = (freshUser as any).activeDeviceId;
-        if (activeDeviceId && activeDeviceId !== deviceId) {
-          set({ loading: false });
-          await saveSettingLocal(STORAGE_KEY, null);
-          return;
         }
 
         const now = Date.now();
@@ -439,6 +456,7 @@ export const useAuth = create<AuthState>((set, get) => ({
           startAutoLocation(updatedUser.code);
           subscribeToUserChanges(updatedUser.code, set);
           startHeartbeat(updatedUser.code);
+          startLocationWatch(); // ⚡ بدء مراقبة الموقع
         }
       } else {
         set({ loading: false });
@@ -484,8 +502,7 @@ async function sendHeartbeat(code: string): Promise<void> {
 
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => {
-    localStorage.removeItem("karbala_current_user");
-    
+    const state = useAuth.getState();
     if (state.user && state.user.role === "agent") {
       const now = Date.now();
       const code = state.user.code;
@@ -497,7 +514,7 @@ if (typeof window !== "undefined") {
         (state.user.accumulatedSeconds || 0) + sessionSeconds;
 
       try {
-        const url = `https://firestore.googleapis.com/v1/projects/missing-center/databases/(default)/documents/users/${code}?updateMask.fieldPaths=status&updateMask.fieldPaths=currentSessionStart&updateMask.fieldPaths=accumulatedSeconds&updateMask.fieldPaths=lastSeenAt&updateMask.fieldPaths=activeDeviceId`;
+        const url = `https://firestore.googleapis.com/v1/projects/missing-center/databases/(default)/documents/users/${code}?updateMask.fieldPaths=status&updateMask.fieldPaths=currentSessionStart&updateMask.fieldPaths=accumulatedSeconds&updateMask.fieldPaths=lastSeenAt`;
 
         const payload = JSON.stringify({
           fields: {
@@ -505,7 +522,6 @@ if (typeof window !== "undefined") {
             currentSessionStart: { nullValue: null },
             accumulatedSeconds: { integerValue: String(newAccumulated) },
             lastSeenAt: { integerValue: String(now) },
-            activeDeviceId: { nullValue: null },
           },
         });
 
@@ -526,7 +542,6 @@ if (typeof window !== "undefined") {
   });
 
   window.addEventListener("beforeunload", () => {
-   
     const state = useAuth.getState();
     if (state.user && state.user.role === "agent") {
       const now = Date.now();
@@ -539,7 +554,7 @@ if (typeof window !== "undefined") {
         (state.user.accumulatedSeconds || 0) + sessionSeconds;
 
       try {
-        const url = `https://firestore.googleapis.com/v1/projects/missing-center/databases/(default)/documents/users/${code}?updateMask.fieldPaths=status&updateMask.fieldPaths=currentSessionStart&updateMask.fieldPaths=accumulatedSeconds&updateMask.fieldPaths=lastSeenAt&updateMask.fieldPaths=activeDeviceId`;
+        const url = `https://firestore.googleapis.com/v1/projects/missing-center/databases/(default)/documents/users/${code}?updateMask.fieldPaths=status&updateMask.fieldPaths=currentSessionStart&updateMask.fieldPaths=accumulatedSeconds&updateMask.fieldPaths=lastSeenAt`;
 
         const payload = JSON.stringify({
           fields: {
@@ -547,7 +562,6 @@ if (typeof window !== "undefined") {
             currentSessionStart: { nullValue: null },
             accumulatedSeconds: { integerValue: String(newAccumulated) },
             lastSeenAt: { integerValue: String(now) },
-            activeDeviceId: { nullValue: null },
           },
         });
 

@@ -99,16 +99,7 @@ export default function AgentLayout({
 
   const unreadChat = useUnreadChatCount();
 
-  // ⚡ حالة صلاحية الموقع
-  const [locationStatus, setLocationStatus] = useState<
-    "granted" | "denied" | "loading"
-  >("loading");
-
-  useEffect(() => {
-    if (!navigator.geolocation) {
-      setLocationStatus("denied");
-      return;
-    }
+  
 
     navigator.geolocation.getCurrentPosition(
       () => setLocationStatus("granted"),
