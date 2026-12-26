@@ -1,17 +1,16 @@
 import { useState, useRef, useEffect } from "react";
 import { Camera, Upload, Search, X, RefreshCw } from "lucide-react";
 import type { Case } from "../../types";
-import Human from "@vladmandic/human"; // ⚡ المكتبة الجديدة
+import Human from "@vladmandic/human";
 import imageCompression from "browser-image-compression";
 
-// ⚡ إعدادات Human (دقة عالية + وصف الوجه)
 const config = {
   backend: "webgl",
-  modelBasePath: "/models", // ⚠️ تأكد من تغيير هذا المسار إذا لزم الأمر
+  modelBasePath: "/models",
   face: {
     enabled: true,
     detector: { rotation: true },
-    description: { enabled: true }, // ⚡ هذا هو اللي يستخرج البصمة (1024 رقم)
+    description: { enabled: true },
     iris: { enabled: false },
     emotion: { enabled: false },
     antispoof: { enabled: false },
@@ -37,13 +36,13 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
   const [progress, setProgress] = useState(100);
   const [results, setResults] = useState<Case[] | null>(null);
   const [isModelLoading, setIsModelLoading] = useState(true);
-  
+
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null); // ⚡ جديد
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isCameraOn, setIsCameraOn] = useState(false);
 
-  // ⚡ تحميل النماذج عند فتح النافذة
+  // ⚡ تحميل النماذج
   useEffect(() => {
     const loadModels = async () => {
       try {
@@ -55,7 +54,7 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
         alert("فشل في تحميل نماذج الذكاء الاصطناعي. تأكد من وجود مجلد models في public.");
       }
     };
-    
+
     if (isOpen) {
       loadModels();
     } else {
@@ -66,29 +65,6 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
     }
   }, [isOpen]);
 
-
-       const startCamera = async () => {
-    try {
-      // ⚡ نطلب الكاميرا الخلفية على الموبايل
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" },
-      });
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        setIsCameraOn(true);
-      }
-    } catch (err: any) {
-      console.error("Camera error:", err);
-      // ⚡ رسالة أوضح للمستخدم
-      if (err.name === "NotAllowedError") {
-        alert("⚠️ يجب السماح بالوصول للكاميرا من إعدادات المتصفح");
-      } else if (err.name === "NotFoundError") {
-        alert("⚠️ لا توجد كاميرا متاحة على هذا الجهاز");
-      } else {
-        alert("⚠️ تعذر فتح الكاميرا: " + err.message);
-      }
-    }
-  };
   const stopCamera = () => {
     if (videoRef.current && videoRef.current.srcObject) {
       const stream = videoRef.current.srcObject as MediaStream;
@@ -96,20 +72,6 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
       videoRef.current.srcObject = null;
     }
     setIsCameraOn(false);
-  };
-
-  const capturePhoto = () => {
-    if (videoRef.current) {
-      const canvas = document.createElement("canvas");
-      canvas.width = videoRef.current.videoWidth;
-      canvas.height = videoRef.current.videoHeight;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.drawImage(videoRef.current, 0, 0);
-        setImage(canvas.toDataURL("image/jpeg"));
-        stopCamera();
-      }
-    }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -129,6 +91,9 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
         alert("فشل في قراءة الصورة، جرب صورة أخرى.");
       }
     }
+    // ⚡ تفريغ الحقل عشان تقدر تختار صورة ثانية
+    if (cameraInputRef.current) cameraInputRef.current.value = "";
+    if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   const handleSearch = async () => {
@@ -148,14 +113,12 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
     }, 30);
 
     try {
-      // 1. استخراج بصمة الوجه من الصورة المرفوعة
       const imgElement = new Image();
       imgElement.src = image;
       await new Promise((resolve) => (imgElement.onload = resolve));
 
       const result = await human.detect(imgElement);
-      
-      // إذا لم يتم العثور على وجه
+
       if (!result.face || result.face.length === 0 || !result.face[0].embedding) {
         clearInterval(countdownInterval);
         setProgress(75);
@@ -166,10 +129,7 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
         return;
       }
 
-      const uploadedDescriptor = result.face[0].embedding; // ⚡ بصمة 1024 رقم
-
-      // 2. مقارنة البصمة مع كل الحالات
-      // ⚡ فلترة ذكية: نبحث فقط في حالات الأشخاص اللي عندها صور
+      const uploadedDescriptor = result.face[0].embedding;
       const validCases = allCases.filter((c) => c.photoDataUrl && c.category === "person");
       const matches: { caseData: Case; similarity: number }[] = [];
 
@@ -182,7 +142,6 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
           const caseResult = await human.detect(caseImg);
 
           if (caseResult.face && caseResult.face.length > 0 && caseResult.face[0].embedding) {
-            // ⚡ حساب التشابه باستخدام Human
             const similarity = human.match.similarity(uploadedDescriptor, caseResult.face[0].embedding);
             matches.push({ caseData: c, similarity });
           }
@@ -191,21 +150,18 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
         }
       }
 
-      // 3. ترتيب النتائج (الأعلى تشابهاً أولاً)
-      // Human يعطي نسبة من 0 إلى 1. نعرض فقط اللي تشابههم 0.5 أو أكثر
       const finalResults = matches
-        .filter((m) => m.similarity > 0.55) // ⚡ رفعنا العتبة عشان نمنع المطابقات الخاطئة // ⚡ عتبة التشابه (قابلة للتعديل)
+        .filter((m) => m.similarity > 0.55)
         .sort((a, b) => b.similarity - a.similarity)
         .map((m) => m.caseData);
 
-      // طباعة النتائج في الكونسول للتشخيص
       matches.forEach(m => {
         console.log(`Case: ${m.caseData.fullName || m.caseData.caseNumber}, Similarity: ${m.similarity.toFixed(3)}`);
       });
 
       clearInterval(countdownInterval);
       setProgress(75);
-      
+
       setTimeout(() => {
         setResults(finalResults);
         setIsSearching(false);
@@ -225,7 +181,7 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
   return (
     <div style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0,0,0,0.8)", zIndex: 999999, display: "flex", alignItems: "center", justifyContent: "center", padding: "1rem", direction: "rtl" }}>
       <div style={{ backgroundColor: "var(--bg-card)", borderRadius: "16px", width: "100%", maxWidth: "600px", maxHeight: "90vh", display: "flex", flexDirection: "column", overflow: "hidden", border: "1px solid var(--border)" }}>
-        
+
         <div style={{ padding: "1rem", borderBottom: "1px solid var(--border)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <h2 style={{ margin: 0, fontSize: "1.2rem", color: "var(--text-primary)", display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <Search size={20} color="var(--gold)" />
@@ -235,7 +191,7 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
         </div>
 
         <div style={{ padding: "1rem", overflowY: "auto", flex: 1 }}>
-          
+
           {isModelLoading && (
             <div style={{ textAlign: "center", padding: "2rem", color: "var(--gold)", fontWeight: "bold" }}>
               جارٍ تحميل نماذج الذكاء الاصطناعي...
@@ -245,34 +201,42 @@ export default function FaceMatchModal({ isOpen, onClose, allCases }: FaceMatchM
           {!isModelLoading && (
             <>
               {!image && !isCameraOn && (
-                <button onClick={startCamera} style={{ flex: 1, padding: "1rem", borderRadius: "12px", border: "2px dashed var(--border)", background: "var(--bg-input)", color: "var(--text-primary)", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}>
-                  <button onClick={startCamera} style={{ flex: 1, padding: "1rem", borderRadius: "12px", border: "2px dashed var(--border)", background: "var(--bg-input)", color: "var(--text-primary)", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}>
+                <div style={{ display: "flex", gap: "1rem", justifyContent: "center", padding: "2rem 0" }}>
+                  {/* ⚡ زر الكاميرا: يفتح كاميرا الموبايل مباشرة */}
+                  <button
+                    onClick={() => cameraInputRef.current?.click()}
+                    style={{ flex: 1, padding: "1rem", borderRadius: "12px", border: "2px dashed var(--border)", background: "var(--bg-input)", color: "var(--text-primary)", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}
+                  >
                     <Camera size={32} color="var(--gold)" />
                     التقاط صورة
                   </button>
-                  <button onClick={() => fileInputRef.current?.click()} style={{ flex: 1, padding: "1rem", borderRadius: "12px", border: "2px dashed var(--border)", background: "var(--bg-input)", color: "var(--text-primary)", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}>
+
+                  {/* ⚡ زر الاستديو: يفتح معرض الصور */}
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    style={{ flex: 1, padding: "1rem", borderRadius: "12px", border: "2px dashed var(--border)", background: "var(--bg-input)", color: "var(--text-primary)", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}
+                  >
                     <Upload size={32} color="var(--gold)" />
                     رفع من الاستديو
                   </button>
-                  <input type="file" accept="image/*" ref={fileInputRef} onChange={handleFileUpload} style={{ display: "none" }} />
-                  <input
-  type="file"
-  accept="image/*"
-  capture="environment"
-  ref={cameraInputRef}
-  onChange={handleFileUpload}
-  style={{ display: "none" }}
-/>
-                </div>
-              )}
 
-              {isCameraOn && (
-                <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "1rem" }}>
-                  <video ref={videoRef} autoPlay playsInline style={{ width: "100%", maxWidth: "400px", borderRadius: "12px", transform: "scaleX(-1)" }} />
-                  <div style={{ display: "flex", gap: "1rem" }}>
-                    <button onClick={capturePhoto} style={{ padding: "0.8rem 2rem", borderRadius: "8px", background: "var(--success)", color: "white", border: "none", cursor: "pointer", fontWeight: "bold" }}>التقاط</button>
-                    <button onClick={stopCamera} style={{ padding: "0.8rem 2rem", borderRadius: "8px", background: "var(--danger)", color: "white", border: "none", cursor: "pointer", fontWeight: "bold" }}>إلغاء</button>
-                  </div>
+                  {/* ⚡ input الكاميرا */}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    ref={cameraInputRef}
+                    onChange={handleFileUpload}
+                    style={{ display: "none" }}
+                  />
+                  {/* ⚡ input الاستديو */}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    ref={fileInputRef}
+                    onChange={handleFileUpload}
+                    style={{ display: "none" }}
+                  />
                 </div>
               )}
 
