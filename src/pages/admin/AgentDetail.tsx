@@ -18,7 +18,7 @@ import {
   where,
   getDocs,
   writeBatch,
-  deleteDoc,
+  onSnapshot, // ⚡ جديد
 } from "firebase/firestore";
 import toast from "react-hot-toast";
 import {
@@ -43,7 +43,6 @@ import {
   Timer,
   CheckCircle2,
   RefreshCw,
-  Trash2,
 } from "lucide-react";
 
 const C = {
@@ -73,7 +72,7 @@ export default function AgentDetail() {
   const [user, setUser] = useState<User | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadingSessions, setLoadingSessions] = useState(false);
+  const [loadingSessions, setLoadingSessions] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
@@ -84,46 +83,10 @@ export default function AgentDetail() {
     return () => clearInterval(interval);
   }, []);
 
-  const loadSessions = async (agentCode: string): Promise<Session[]> => {
-    const allSessions: Session[] = [];
-    const seenIds = new Set<string>();
-
-    try {
-      const q = query(
-        collection(db, "sessions"),
-        where("agentCode", "==", agentCode)
-      );
-      const snap = await getDocs(q);
-      snap.docs.forEach((d) => {
-        const session = d.data() as Session;
-        if (!seenIds.has(session.id)) {
-          allSessions.push(session);
-          seenIds.add(session.id);
-        }
-      });
-    } catch (err) {
-      console.warn("Firebase sessions load failed:", err);
-    }
-
-    try {
-      const localSessions = await getSessionsByAgent(agentCode);
-      localSessions.forEach((session) => {
-        if (!seenIds.has(session.id)) {
-          allSessions.push(session);
-          seenIds.add(session.id);
-        }
-      });
-    } catch (err) {
-      console.warn("Local sessions load failed:", err);
-    }
-
-    return allSessions.sort((a, b) => b.loginAt - a.loginAt);
-  };
-
+  // ⚡ تحميل المستخدم
   useEffect(() => {
     const load = async () => {
       if (!code) return;
-
       try {
         let userData = await getUserLocal(code);
         if (!userData) {
@@ -131,31 +94,63 @@ export default function AgentDetail() {
           if (userData) await saveUserLocal(userData);
         }
         if (userData) setUser(userData);
-
         setLoading(false);
-
-        setLoadingSessions(true);
-        const loadedSessions = await loadSessions(code);
-        setSessions(loadedSessions);
-        setLoadingSessions(false);
       } catch (err) {
         console.error("Load error:", err);
         setLoading(false);
-        setLoadingSessions(false);
       }
     };
-
     load();
   }, [code]);
 
-  const refreshSessions = async () => {
+  // ⚡ الاستماع للجلسات مباشرة من Firebase (onSnapshot)
+  useEffect(() => {
     if (!code) return;
+
     setLoadingSessions(true);
-    const loaded = await loadSessions(code);
-    setSessions(loaded);
-    setLoadingSessions(false);
-    toast.success(`تم تحديث السجل (${loaded.length} جلسة)`);
-  };
+
+    const q = query(
+      collection(db, "sessions"),
+      where("agentCode", "==", code)
+    );
+
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const firebaseSessions: Session[] = snap.docs.map(
+          (d) => d.data() as Session
+        );
+
+        // دمج مع IndexedDB (للأوفلاين)
+        getSessionsByAgent(code)
+          .then((localSessions) => {
+            const seenIds = new Set(firebaseSessions.map((s) => s.id));
+            const merged = [...firebaseSessions];
+
+            localSessions.forEach((ls) => {
+              if (!seenIds.has(ls.id)) {
+                merged.push(ls);
+              }
+            });
+
+            merged.sort((a, b) => b.loginAt - a.loginAt);
+            setSessions(merged);
+            setLoadingSessions(false);
+          })
+          .catch(() => {
+            firebaseSessions.sort((a, b) => b.loginAt - a.loginAt);
+            setSessions(firebaseSessions);
+            setLoadingSessions(false);
+          });
+      },
+      (err) => {
+        console.warn("Sessions subscription error:", err);
+        setLoadingSessions(false);
+      }
+    );
+
+    return () => unsub();
+  }, [code]);
 
   const currentPermissions: Permissions =
     user?.permissions || DEFAULT_AGENT_PERMISSIONS;
@@ -210,56 +205,6 @@ export default function AgentDetail() {
     } catch (err) {
       console.error(err);
       toast.error("فشل التحديث");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  // ⚡ حذف العنصر نهائياً
-  const handleDeleteAgent = async (): Promise<void> => {
-    if (!user) return;
-    if (
-      !confirm(
-        `هل أنت متأكد من حذف حساب العنصر "${user.name}" نهائياً؟ هذا الإجراء لا يمكن التراجع عنه.`
-      )
-    )
-      return;
-
-    setSaving(true);
-    try {
-      await deleteDoc(doc(db, "users", user.code));
-
-      // حذف جلساته من Firebase
-      try {
-        const q = query(
-          collection(db, "sessions"),
-          where("agentCode", "==", user.code)
-        );
-        const snap = await getDocs(q);
-        if (snap.size > 0) {
-          const batch = writeBatch(db);
-          snap.docs.forEach((d) => batch.delete(d.ref));
-          await batch.commit();
-        }
-      } catch (err) {
-        console.warn("Sessions delete failed:", err);
-      }
-
-      await addAuditLog({
-        id: generateId("log"),
-        action: "delete_user",
-        by: "admin",
-        byName: "مدير العمليات",
-        at: Date.now(),
-        target: user.code,
-        details: { name: user.name, employeeId: user.employeeId },
-      });
-
-      toast.success("تم حذف العنصر نهائياً");
-      navigate("/admin/agents");
-    } catch (err) {
-      console.error("Delete error:", err);
-      toast.error("فشل الحذف");
     } finally {
       setSaving(false);
     }
@@ -654,33 +599,6 @@ export default function AgentDetail() {
             {user.active ? <PowerOff size={16} /> : <Power size={16} />}
             {user.active ? "تعطيل" : "تفعيل"}
           </button>
-
-          {/* ⚡ زر الحذف النهائي */}
-          <button
-            onClick={handleDeleteAgent}
-            disabled={saving}
-            style={{
-              flex: 1,
-              minWidth: "120px",
-              padding: "0.65rem 1rem",
-              borderRadius: "10px",
-              fontWeight: "800",
-              fontSize: "0.8rem",
-              border: `2px solid ${C.danger}`,
-              backgroundColor: "rgba(220, 38, 38, 0.1)",
-              color: C.danger,
-              cursor: saving ? "not-allowed" : "pointer",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: "0.4rem",
-              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-              opacity: saving ? 0.6 : 1,
-            }}
-          >
-            <Trash2 size={16} />
-            حذف نهائي
-          </button>
         </div>
 
         <div
@@ -745,6 +663,7 @@ export default function AgentDetail() {
         </div>
       </div>
 
+      {/* ⚡ البطاقات (تظهر دايماً، حتى لو ماكو جلسات) */}
       <div
         style={{
           display: "grid",
@@ -759,7 +678,7 @@ export default function AgentDetail() {
           value={
             sessionStats.lastLogin
               ? formatTime(sessionStats.lastLogin)
-              : "لا يوجد"
+              : "—"
           }
           color={C.success}
         />
@@ -769,7 +688,7 @@ export default function AgentDetail() {
           value={
             sessionStats.lastLogout
               ? formatTime(sessionStats.lastLogout)
-              : "لا يوجد"
+              : "—"
           }
           color={C.danger}
         />
@@ -960,36 +879,6 @@ export default function AgentDetail() {
             </span>
             سجل الجلسات ({sessions.length})
           </h3>
-
-          <button
-            onClick={refreshSessions}
-            disabled={loadingSessions}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "0.35rem",
-              padding: "0.45rem 0.8rem",
-              borderRadius: "8px",
-              fontWeight: "700",
-              fontSize: "0.72rem",
-              border: `1px solid ${C.border}`,
-              backgroundColor: "rgba(201, 162, 39, 0.1)",
-              color: C.gold,
-              cursor: loadingSessions ? "not-allowed" : "pointer",
-              fontFamily: "'IBM Plex Sans Arabic', sans-serif",
-              opacity: loadingSessions ? 0.6 : 1,
-            }}
-          >
-            <RefreshCw
-              size={14}
-              style={{
-                animation: loadingSessions
-                  ? "spin 1s linear infinite"
-                  : "none",
-              }}
-            />
-            تحديث
-          </button>
         </div>
 
         {loadingSessions ? (
